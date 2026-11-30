@@ -87,7 +87,7 @@
 
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/zoom_out.svg" Width="16" Height="16"
+              <SvgImage Source="app/resources/icons/zoom_out.svg" Width="14" Height="14"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -97,7 +97,7 @@
                        TextAlignment="Center" VerticalAlignment="Center"/>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/zoom_in.svg" Width="16" Height="16"
+              <SvgImage Source="app/resources/icons/zoom_in.svg" Width="14" Height="14"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -117,8 +117,11 @@
                      FontSize="11" TextAlignment="Center" VerticalAlignment="Center"
                      Padding="0" BorderThickness="0" Background="#00000000"
                      Foreground="TextPrimary" FontWeight="Bold"/>
-            <TextBlock Text="/ 12" FontSize="11" FontWeight="Bold" Foreground="TextSecondary"
-                       Margin="1,0,0,0" VerticalAlignment="Center"/>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="1,0,0,0">
+              <TextBlock Text="/ " FontSize="11" FontWeight="Bold" Foreground="TextSecondary"/>
+              <TextBlock Text="{Binding PageTotalText}" FontSize="11" FontWeight="Bold"
+                         Foreground="TextSecondary"/>
+            </StackPanel>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
               <SvgImage Source="app/resources/icons/page_next.svg" Width="16" Height="16"
@@ -138,7 +141,7 @@
             </Border>
             <Border CornerRadius="10" Padding="8,2" Background="ControlFill" MaxWidth="300">
               <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Border Width="7" Height="7" CornerRadius="4" Background="Accent"/>
+                <Shape Kind="Ellipse" ShapeWidth="7" ShapeHeight="7" Fill="Accent"/>
                 <TextBlock Text="{Binding StatusLabel}" FontSize="10" FontWeight="Bold"
                            Foreground="TextSecondary" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
@@ -153,7 +156,7 @@
           <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,1*">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
               <TextBlock Text="进度" FontSize="9" FontWeight="Bold" Foreground="TextSecondary"/>
-              <ProgressBar Width="90" Height="6" Margin="6,0,0,0" Maximum="1"
+              <ProgressBar Width="60" Height="6" Margin="6,0,0,0" Maximum="1"
                            Value="{Binding ReadProgress}" Foreground="Accent" Background="ControlFill"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
@@ -186,9 +189,11 @@
         <Grid ColumnDefinitions="{Binding ColumnSpecs}">
           <Grid Grid.Column="0" ColumnDefinitions="1*,1*,34"
                 Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
-            <Button Content="目录" Height="34" CornerRadius="6" FontSize="11" Background="ControlFill" Foreground="TextPrimary"
+            <Button Grid.Column="0" Content="目录" Height="34" CornerRadius="6" FontSize="11"
+                    Background="ControlFill" Foreground="TextPrimary" BorderThickness="0"
                     Command="{Binding SelectTocCommand}"/>
-            <Button Grid.Column="1" Content="{Binding AnnotationTabText}" Height="34" CornerRadius="6" FontSize="11" Background="ControlFill" Foreground="TextPrimary"
+            <Button Grid.Column="1" Content="{Binding AnnotationTabText}" Height="34" CornerRadius="6" FontSize="11"
+                    Background="ControlFill" Foreground="TextPrimary" BorderThickness="0"
                     Command="{Binding SelectAnnotationsCommand}"/>
             <Button Grid.Column="2" Content="☰" Width="28" Height="28" CornerRadius="6" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
                     HorizontalAlignment="Center" Command="{Binding ToggleTocCommand}"/>

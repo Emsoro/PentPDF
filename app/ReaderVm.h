@@ -95,7 +95,8 @@ public:
     wui::ObservableProperty<std::wstring> StatusText{"StatusText"};
     wui::ObservableProperty<std::wstring> StatusLabel{"StatusLabel"};
     wui::ObservableProperty<std::wstring> PageText{"PageText"};
-    wui::ObservableProperty<std::wstring> PageNumberText{"PageNumberText", L"1"};
+    wui::ObservableProperty<std::wstring> PageNumberText{"PageNumberText", L"0"};
+    wui::ObservableProperty<std::wstring> PageTotalText{"PageTotalText", L"0"};
     wui::ObservableProperty<std::wstring> ZoomText{"ZoomText"};
     wui::ObservableProperty<std::wstring> AnnotationCountText{"AnnotationCountText"};
     wui::ObservableProperty<std::wstring> AnnotationTabText{"AnnotationTabText", L"注释"};

@@ -1,4 +1,4 @@
-# PentPdf
+# PentPDF
 
 基于 [Werfs](D:\Cplusplus\Werfs)（WAML + C++20 + MVVM 自绘框架）和 **PDFium 静态库**的单文件 PDF 阅读器，界面与交互参考 SumatraPDF。
 
@@ -20,7 +20,7 @@ pwsh -File build.ps1 debug            # WAML 从磁盘读，改界面免重编
 pwsh -File build.ps1 clean
 ```
 
-产物：`build\PentPdf.exe`。只依赖 Windows 系统 DLL，无 `pdfium.dll`。
+产物：`build\PentPDF.exe`。只依赖 Windows 系统 DLL，无 `pdfium.dll`。
 
 可选环境变量：
 
@@ -31,9 +31,9 @@ pwsh -File build.ps1 clean
 ## 运行
 
 ```powershell
-.\build\PentPdf.exe                              # 空窗口，File ▸ Open
-.\build\PentPdf.exe --doc=D:\path\to\book.pdf    # 直接打开（必须用 --doc= 形式）
-.\build\PentPdf.exe --selftest                   # 无窗口自检，结果写入 selftest.log
+.\build\PentPDF.exe                              # 空窗口，File ▸ Open
+.\build\PentPDF.exe --doc=D:\path\to\book.pdf    # 直接打开（必须用 --doc= 形式）
+.\build\PentPDF.exe --selftest                   # 无窗口自检，结果写入 selftest.log
 ```
 
 > `--doc=` 必须带等号且作为一个参数。Werfs 的 `SampleHost` 会把任何裸参数当作 WAML 文件路径。

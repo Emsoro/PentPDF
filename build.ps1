@@ -181,7 +181,7 @@ Invoke-Tool 'rc' (@('/nologo', "/fo$ResObj") + $VersionArgs + @(Join-Path $ResDi
 # ---------------------------------------------------------------------------
 # Link
 # ---------------------------------------------------------------------------
-$Exe = Join-Path $OutDir 'PentPdf.exe'
+$Exe = Join-Path $OutDir 'PentPDF.exe'
 $PdfLib = Join-Path $Pdfium 'lib\pdfium-windows-x64.lib'
 $Manifest = Join-Path $ResDir 'app.manifest'
 $Libs = @(

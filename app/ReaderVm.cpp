@@ -41,7 +41,7 @@ ReaderVm::ReaderVm()
     REG(CloseRequested); REG(ClosePromptMessage); REG(ClosePromptOpen);
     REG(ClosePromptResult);
     REG(ActivePath); REG(DocumentTitle); REG(StatusText); REG(StatusLabel);
-    REG(PageText); REG(PageNumberText); REG(ZoomText); REG(AnnotationCountText); REG(ModeHint);
+    REG(PageText); REG(PageNumberText); REG(PageTotalText); REG(ZoomText); REG(AnnotationCountText); REG(ModeHint);
     REG(AnnotationTabText); REG(ToolStatusText);
     REG(SelectToolActive); REG(PanToolActive); REG(HighlightToolActive); REG(NoteToolActive);
     REG(SingleModeActive); REG(TwoModeActive); REG(ContinuousModeActive);
@@ -106,7 +106,9 @@ ReaderVm::ReaderVm()
         else if (Tool.Get() == kToolNote) SyncTool(kToolSelect);
     });
     Watch(PageIndex, [this](const wui::Value&) {
-        if (!switching_) PageNumberText.Set(std::to_wstring(PageIndex.Get()));
+        if (!switching_) {
+            PageNumberText.Set(CurrentBook() ? std::to_wstring(PageIndex.Get()) : L"0");
+        }
         RefreshStatus();
     });
     Watch(Zoom, [this](const wui::Value&) { RefreshStatus(); });
@@ -124,10 +126,10 @@ ReaderVm::ReaderVm()
     TwoBg.Set(fill); TwoFg.Set(text);
     ContinuousBg.Set(fill); ContinuousFg.Set(text);
 
-    StatusText.Set(L"PentPdf — open a PDF to begin");
+    StatusText.Set(L"PentPDF — open a PDF to begin");
     StatusLabel.Set(L"文档就绪");
     DocumentTitle.Set(L"未打开文档");
-    PageText.Set(L"1 / 1");
+    PageText.Set(L"0 / 0");
     ZoomText.Set(L"100%");
     AnnotationCountText.Set(L"0 条");
     Annotations.Set(std::static_pointer_cast<wui::RefObject>(
@@ -336,9 +338,11 @@ void ReaderVm::RefreshStatus() {
     ContinuousBg.Set(continuous ? navy : fill); ContinuousFg.Set(continuous ? white : text);
     auto book = CurrentBook();
     if (!book || !book->doc) {
-        StatusText.Set(L"PentPdf — open a PDF to begin");
+        StatusText.Set(L"PentPDF — open a PDF to begin");
         StatusLabel.Set(L"文档就绪");
-        PageText.Set(L"1 / 1");
+        PageText.Set(L"0 / 0");
+        PageNumberText.Set(L"0");
+        PageTotalText.Set(L"0");
         ZoomText.Set(L"100%");
         AnnotationCountText.Set(L"0 条");
         AnnotationTabText.Set(L"注释");
@@ -352,6 +356,8 @@ void ReaderVm::RefreshStatus() {
     const int annotations = AnnotationCount();
 
     PageText.Set(std::to_wstring(page) + L" / " + std::to_wstring(count));
+    PageNumberText.Set(std::to_wstring(page));
+    PageTotalText.Set(std::to_wstring(count));
     ZoomText.Set(std::to_wstring(zoomPercent) + L"%");
     AnnotationCountText.Set(std::to_wstring(annotations) + L" 条");
     AnnotationTabText.Set(L"注释 " + std::to_wstring(annotations));

@@ -3,7 +3,7 @@
 > 日期：2026-11-30
 > 工作目录：`D:\Cplusplus\PentPdf`（当前为空）
 > 框架基线：`D:\Cplusplus\Werfs` 0.14.2.0（**不修改 Werfs 仓库**，单向依赖）
-> 目标产物：`PentPdf.exe` —— 单文件、无第三方 DLL，类 SumatraPDF 的阅读器
+> 目标产物：`PentPDF.exe` —— 单文件、无第三方 DLL，类 SumatraPDF 的阅读器
 > 技术栈：WAML + C++20 + MVVM（Werfs）+ PDFium（静态）+ MSVC /MT
 
 ---
@@ -132,7 +132,7 @@ D:\Cplusplus\PentPdf\
 ├─ tests\
 │  ├─ fixtures\sample.pdf / sample.epub / sample.mobi
 │  └─ ReaderTests.cpp              ← 无窗口断言 + 选区/注释回环
-└─ output\                         ← build\release\PentPdf.exe（建议输出到工程外，见 §1.3）
+└─ output\                         ← build\release\PentPDF.exe（建议输出到工程外，见 §1.3）
 ```
 
 Werfs 源码通过环境变量 `WERFS_DIR`（默认 `D:\Cplusplus\Werfs`）引用；框架文件清单与 Werfs `build.ps1` 的 `$CoreSources` 一致，只是把 `/MD` 换成 `/MT`。
@@ -427,8 +427,8 @@ wui::TypeRegistry::Instance().Register(t);
 - 资源：`resources/app.rc` 内嵌 `IDR_WAML_PENT WAML_DOC "../Reader.waml"`、图标、带**数字 id**的 `VERSIONINFO`；manifest 不进 `.rc`（Werfs §7.8.1）。
 - 目标：`build.ps1`（release）、`build.ps1 debug`、`build.ps1 tests`、`build.ps1 clean`、`build.ps1 probe`。
 - 验收门禁：
-  1. `dumpbin /dependents PentPdf.exe` 只有 Windows 系统 DLL，无 pdfium.dll / zlib.dll；
-  2. `icacls PentPdf.exe | findstr /i "S-1-4"` 无输出；
+  1. `dumpbin /dependents PentPDF.exe` 只有 Windows 系统 DLL，无 pdfium.dll / zlib.dll；
+  2. `icacls PentPDF.exe | findstr /i "S-1-4"` 无输出；
   3. release exe 单拷到空目录能打开文档、渲染、保存注释。
 - 为什么不用 Werfs 自带 `build.ps1` 加 sample：那是 `/MD` 且产物叫 `waml_*`；单 exe /MT + PDFium 静态库需要独立控制，且能保持 Werfs 仓库零改动。
 
@@ -503,7 +503,7 @@ wui::TypeRegistry::Instance().Register(t);
 
 ### 已完成 M0 / M1 / M2
 
-- `build.ps1`：直接驱动 `cl/link/rc`，**全部 `/MT`**，PDFium 静态库直接链入；产物 `build\PentPdf.exe`。已验证 `icacls` 无 `S-1-4-*` 标记。
+- `build.ps1`：直接驱动 `cl/link/rc`，**全部 `/MT`**，PDFium 静态库直接链入；产物 `build\PentPDF.exe`。已验证 `icacls` 无 `S-1-4-*` 标记。
 - PDFium ABI smoke test 通过：fixture 打开 1 页、提取出 `PentPdf` 文本、渲染出 484704 像素位图。
 - WAML 编译：58 节点 / 50 绑定 / **0 绑定错误**；`--selftest` 建真实窗口并画一帧，`SELFTEST OK`。
 - PDF 阅读：渲染缓存、缩放、滚轮、翻页、单页/双页/连续三种模式、目录树（隐藏/显示、展开/收缩、点击跳页）、状态栏。
@@ -524,8 +524,8 @@ annotate=1/1, closePrompt=1/1, notes=3
 
 ```powershell
 pwsh -File build.ps1 release -Run      # 构建并跑 --selftest
-.\build\PentPdf.exe                    # 正常启动，File ▸ Open
-.\build\PentPdf.exe --doc=<path.pdf>   # 直接打开指定 PDF（--doc= 是单个开关参数，
+.\build\PentPDF.exe                    # 正常启动，File ▸ Open
+.\build\PentPDF.exe --doc=<path.pdf>   # 直接打开指定 PDF（--doc= 是单个开关参数，
                                        # 因为 SampleHost 把裸参数当 WAML 路径）
 ```
 

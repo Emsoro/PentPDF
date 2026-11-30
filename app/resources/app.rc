@@ -1,4 +1,4 @@
-// PentPdf resources. Manifest is injected by the linker (/MANIFESTINPUT), not here.
+// PentPDF resources. Manifest is injected by the linker (/MANIFESTINPUT), not here.
 #include "PentResource.h"
 
 IDI_APP  ICON  "app.ico"
@@ -21,13 +21,13 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName",      "PentPdf"
-            VALUE "FileDescription",  "PentPdf - a WAML/PDFium reader"
+            VALUE "CompanyName",      "PentPDF"
+            VALUE "FileDescription",  "PentPDF - a WAML/PDFium reader"
             VALUE "FileVersion",      WUI_VERSION_STR
-            VALUE "InternalName",     "PentPdf"
+            VALUE "InternalName",     "PentPDF"
             VALUE "LegalCopyright",   "MIT License"
-            VALUE "OriginalFilename", "PentPdf.exe"
-            VALUE "ProductName",      "PentPdf"
+            VALUE "OriginalFilename", "PentPDF.exe"
+            VALUE "ProductName",      "PentPDF"
             VALUE "ProductVersion",   WUI_VERSION_STR
         END
     END

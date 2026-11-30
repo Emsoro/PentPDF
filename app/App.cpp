@@ -195,7 +195,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     options.resourceType = WAML_RESOURCE_TYPE;
     options.resourceId = IDR_WAML_PENT;
     options.relativePath = "app\\Reader.waml";
-    options.title = L"PentPdf";
+    options.title = L"PentPDF";
     options.widthDip = 1440.0f;
     options.heightDip = 900.0f;
     options.themeProperty = L"IsDark";
