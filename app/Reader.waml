@@ -1,0 +1,281 @@
+<?waml version="0.1"?>
+<!-- PentPdf main page. Layout follows design/wpf/MainWindow.xaml:
+     native title bar above, one compact toolbar, one merged tab strip,
+     left TOC/annotation panel with a 34px collapsed rail, right DocumentView. -->
+<Page Background="AppBackground" Padding="8,2,8,8">
+  <Grid RowDefinitions="Auto,*" RowSpacing="0">
+
+    <!-- ============ 1. top toolbar + merged status line ============ -->
+    <Border Grid.Row="0" Height="60" Margin="0,0,0,2" Padding="3,2" CornerRadius="6"
+            Background="CardBackground">
+      <StackPanel>
+        <Grid Height="28" ColumnDefinitions="Auto,1*,Auto">
+
+          <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <Button Content="▤ 打开" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                    Command="{Binding OpenCommand}"/>
+            <Button Content="▥ 保存" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                    Command="{Binding SaveAnnotationsCommand}"/>
+            <Border Width="1" Height="22" Background="CardBorder" Margin="5,0"/>
+
+            <Grid Height="28" ColumnDefinitions="Auto,Auto,Auto,Auto">
+              <Button Grid.Column="0" Content="▣ 选择" Height="28" CornerRadius="6" FontSize="11"
+                      Background="#38C9FF1A" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding SelectToolActive, Converter=BoolToVisibility}"
+                      Command="{Binding SelectToolCommand}"/>
+              <Button Grid.Column="0" Content="▣ 选择" Height="28" CornerRadius="6" FontSize="11"
+                      Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding SelectToolActive, Converter=BoolToVisibilityInverted}"
+                      Command="{Binding SelectToolCommand}"/>
+              <Button Grid.Column="1" Content="✥ 平移" Height="28" CornerRadius="6" FontSize="11"
+                      Background="#38C9FF1A" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding PanToolActive, Converter=BoolToVisibility}"
+                      Command="{Binding PanToolCommand}"/>
+              <Button Grid.Column="1" Content="✥ 平移" Height="28" CornerRadius="6" FontSize="11"
+                      Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding PanToolActive, Converter=BoolToVisibilityInverted}"
+                      Command="{Binding PanToolCommand}"/>
+              <Button Grid.Column="2" Content="✎ 高亮" Height="28" CornerRadius="6" FontSize="11"
+                      Background="#38C9FF1A" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding HighlightToolActive, Converter=BoolToVisibility}"
+                      Command="{Binding HighlightToolCommand}"/>
+              <Button Grid.Column="2" Content="✎ 高亮" Height="28" CornerRadius="6" FontSize="11"
+                      Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding HighlightToolActive, Converter=BoolToVisibilityInverted}"
+                      Command="{Binding HighlightToolCommand}"/>
+              <Button Grid.Column="3" Content="✐ 笔记" Height="28" CornerRadius="6" FontSize="11"
+                      Background="#38C9FF1A" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding NoteToolActive, Converter=BoolToVisibility}"
+                      Command="{Binding NoteToolCommand}"/>
+              <Button Grid.Column="3" Content="✐ 笔记" Height="28" CornerRadius="6" FontSize="11"
+                      Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding NoteToolActive, Converter=BoolToVisibilityInverted}"
+                      Command="{Binding NoteToolCommand}"/>
+            </Grid>
+            <Border Width="1" Height="22" Background="CardBorder" Margin="5,0"/>
+
+            <Border CornerRadius="8" Padding="2" Background="ControlFill"
+                    BorderBrush="CardBorder" BorderThickness="1">
+            <Grid Width="150" Height="24" ColumnDefinitions="50,50,50">
+              <Button Grid.Column="0" Content="单页" Height="24" CornerRadius="6" FontSize="11"
+                      Background="#FF232949" Foreground="#FFFFFFFF" BorderThickness="0"
+                      Visibility="{Binding SingleModeActive, Converter=BoolToVisibility}"
+                      Command="{Binding SinglePageCommand}"/>
+              <Button Grid.Column="0" Content="单页" Height="24" CornerRadius="6" FontSize="11"
+                      Background="ControlFill" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding SingleModeActive, Converter=BoolToVisibilityInverted}"
+                      Command="{Binding SinglePageCommand}"/>
+              <Button Grid.Column="1" Content="双页" Height="24" CornerRadius="6" FontSize="11"
+                      Background="#FF232949" Foreground="#FFFFFFFF" BorderThickness="0"
+                      Visibility="{Binding TwoModeActive, Converter=BoolToVisibility}"
+                      Command="{Binding TwoPageCommand}"/>
+              <Button Grid.Column="1" Content="双页" Height="24" CornerRadius="6" FontSize="11"
+                      Background="ControlFill" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding TwoModeActive, Converter=BoolToVisibilityInverted}"
+                      Command="{Binding TwoPageCommand}"/>
+              <Button Grid.Column="2" Content="连续" Height="24" CornerRadius="6" FontSize="11"
+                      Background="#FF232949" Foreground="#FFFFFFFF" BorderThickness="0"
+                      Visibility="{Binding ContinuousModeActive, Converter=BoolToVisibility}"
+                      Command="{Binding ContinuousCommand}"/>
+              <Button Grid.Column="2" Content="连续" Height="24" CornerRadius="6" FontSize="11"
+                      Background="ControlFill" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding ContinuousModeActive, Converter=BoolToVisibilityInverted}"
+                      Command="{Binding ContinuousCommand}"/>
+            </Grid>
+            </Border>
+            <Border Width="1" Height="22" Background="CardBorder" Margin="5,0"/>
+
+            <Grid Width="26" Height="26">
+              <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
+              <SvgImage Source="app/resources/icons/zoom_out.svg" Width="16" Height="16"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Button Content="" Width="26" Height="26" CornerRadius="6"
+                      Background="#00000000" BorderThickness="0"
+                      Command="{Binding ZoomOutCommand}"/>
+            </Grid>
+            <TextBlock Text="{Binding ZoomText}" Width="44" FontSize="11" FontWeight="Bold"
+                       TextAlignment="Center" VerticalAlignment="Center"/>
+            <Grid Width="26" Height="26">
+              <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
+              <SvgImage Source="app/resources/icons/zoom_in.svg" Width="16" Height="16"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Button Content="" Width="26" Height="26" CornerRadius="6"
+                      Background="#00000000" BorderThickness="0"
+                      Command="{Binding ZoomInCommand}"/>
+            </Grid>
+            <Border Width="1" Height="22" Background="CardBorder" Margin="5,0"/>
+
+            <Grid Width="26" Height="26">
+              <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
+              <SvgImage Source="app/resources/icons/page_prev.svg" Width="16" Height="16"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Button Content="" Width="26" Height="26" CornerRadius="6"
+                      Background="#00000000" BorderThickness="0"
+                      Command="{Binding PrevPageCommand}"/>
+            </Grid>
+            <TextBox Text="{Binding PageNumberText, Mode=TwoWay}" Width="22" Height="26"
+                     FontSize="11" TextAlignment="Center" VerticalAlignment="Center"
+                     Padding="0" BorderThickness="0" Background="#00000000"
+                     Foreground="TextPrimary" FontWeight="Bold"/>
+            <TextBlock Text="/ 12" FontSize="11" FontWeight="Bold" Foreground="TextSecondary"
+                       Margin="1,0,0,0" VerticalAlignment="Center"/>
+            <Grid Width="26" Height="26">
+              <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
+              <SvgImage Source="app/resources/icons/page_next.svg" Width="16" Height="16"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Button Content="" Width="26" Height="26" CornerRadius="6"
+                      Background="#00000000" BorderThickness="0"
+                      Command="{Binding NextPageCommand}"/>
+            </Grid>
+          </StackPanel>
+
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                      HorizontalAlignment="Center" VerticalAlignment="Center">
+            <TextBlock Text="{Binding DocumentTitle}" FontSize="12" FontWeight="Bold"/>
+            <Border CornerRadius="10" Padding="6,2" Background="ControlFill"
+                    Visibility="{Binding IsDirty, Converter=BoolToVisibility}">
+              <TextBlock Text="未保存" FontSize="10" FontWeight="Bold" Foreground="Accent"/>
+            </Border>
+            <Border CornerRadius="10" Padding="8,2" Background="ControlFill" MaxWidth="300">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Border Width="7" Height="7" CornerRadius="4" Background="Accent"/>
+                <TextBlock Text="{Binding StatusLabel}" FontSize="10" FontWeight="Bold"
+                           Foreground="TextSecondary" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <Button Grid.Column="2" Content="◐ 主题" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                  Command="{Binding ThemeCommand}"/>
+        </Grid>
+
+        <Border Margin="4,2,4,0" Padding="8,2" BorderBrush="CardBorder" BorderThickness="0,1,0,0">
+          <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,1*">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+              <TextBlock Text="进度" FontSize="9" FontWeight="Bold" Foreground="TextSecondary"/>
+              <ProgressBar Width="90" Height="6" Margin="6,0,0,0" Maximum="1"
+                           Value="{Binding ReadProgress}" Foreground="Accent" Background="ControlFill"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+              <TextBlock Text="页" FontSize="9" FontWeight="Bold" Foreground="TextSecondary" Margin="0,0,5,0"/>
+              <TextBlock Text="{Binding PageText}" FontSize="10" FontWeight="Bold"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+              <TextBlock Text="缩放" FontSize="9" FontWeight="Bold" Foreground="TextSecondary" Margin="0,0,5,0"/>
+              <TextBlock Text="{Binding ZoomText}" FontSize="10" FontWeight="Bold"/>
+            </StackPanel>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+              <TextBlock Text="注释" FontSize="9" FontWeight="Bold" Foreground="TextSecondary" Margin="0,0,5,0"/>
+              <TextBlock Text="{Binding AnnotationCountText}" FontSize="10" FontWeight="Bold"/>
+            </StackPanel>
+            <StackPanel Grid.Column="4" Orientation="Horizontal" HorizontalAlignment="Right"
+                        VerticalAlignment="Center">
+              <TextBlock Text="工具 / 选区" FontSize="9" FontWeight="Bold" Foreground="TextSecondary" Margin="0,0,5,0"/>
+              <TextBlock Text="{Binding ToolStatusText}" FontSize="10" FontWeight="Bold"/>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </StackPanel>
+    </Border>
+
+    <!-- ============ 2. merged tab strip ============ -->
+    <Grid Grid.Row="1" RowDefinitions="34,*" ColumnDefinitions="{Binding ColumnSpecs}">
+
+      <Border Grid.Row="0" Grid.ColumnSpan="2" Height="34" Background="CardBackground"
+              BorderBrush="CardBorder" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="{Binding ColumnSpecs}">
+          <Grid Grid.Column="0" ColumnDefinitions="1*,1*,34"
+                Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
+            <Button Content="目录" Height="34" CornerRadius="6" FontSize="11" Background="ControlFill" Foreground="TextPrimary"
+                    Command="{Binding SelectTocCommand}"/>
+            <Button Grid.Column="1" Content="{Binding AnnotationTabText}" Height="34" CornerRadius="6" FontSize="11" Background="ControlFill" Foreground="TextPrimary"
+                    Command="{Binding SelectAnnotationsCommand}"/>
+            <Button Grid.Column="2" Content="☰" Width="28" Height="28" CornerRadius="6" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                    HorizontalAlignment="Center" Command="{Binding ToggleTocCommand}"/>
+            <Border Grid.Column="0" Background="#00000000" BorderBrush="Accent" BorderThickness="0,0,0,2"
+                    Visibility="{Binding TocTabActive, Converter=BoolToVisibility}"/>
+            <Border Grid.Column="1" Background="#00000000" BorderBrush="Accent" BorderThickness="0,0,0,2"
+                    Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}"/>
+          </Grid>
+
+          <Button Grid.Column="0" Content="☰" Width="28" Height="28" CornerRadius="6" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                  HorizontalAlignment="Center" Command="{Binding ToggleTocCommand}"
+                  Visibility="{Binding TocVisible, Converter=BoolToVisibilityInverted}"/>
+
+          <Border Grid.Column="1" BorderBrush="CardBorder" BorderThickness="1,0,0,0">
+            <TabView Height="34" ItemsSource="{Binding Documents}"
+                     SelectedIndex="{Binding TabSelectedIndex, Mode=TwoWay}"
+                     AddCommand="{Binding OpenCommand}"
+                     CloseRequested="{Binding CloseRequested, Mode=TwoWay}"
+                     Background="CardBackground"/>
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- ============ 3. left panel: outline / annotations ============ -->
+      <Grid Grid.Row="1" Grid.Column="0" RowDefinitions="Auto,*" Background="CardBackground"
+            Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,8">
+          <Button Content="展开全部" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
+                  Command="{Binding ExpandAllCommand}"/>
+          <Button Content="收缩全部" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
+                  Command="{Binding CollapseAllCommand}"/>
+        </StackPanel>
+        <Grid Grid.Row="1">
+          <TreeView ItemsSource="{Binding Outline}" Padding="6,2"
+                    SelectedItem="{Binding TocSelected, Mode=TwoWay}"
+                    Visibility="{Binding TocTabActive, Converter=BoolToVisibility}"/>
+          <ListBox ItemsSource="{Binding Annotations}" SelectedIndex="{Binding AnnotationIndex, Mode=TwoWay}"
+                   ItemHeight="40" Padding="4"
+                   Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid ColumnDefinitions="Auto,1*" Margin="2,4">
+                  <Border Width="10" Height="10" CornerRadius="3" Margin="0,3,8,0"
+                          Background="{Binding ColorBrush}"/>
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="{Binding ListTitle}" FontSize="11" FontWeight="Bold"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding Preview}" FontSize="10" Foreground="TextSecondary"
+                               TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Grid>
+
+      <StackPanel Grid.Row="1" Grid.Column="0" Background="CardBackground"
+                  Visibility="{Binding TocVisible, Converter=BoolToVisibilityInverted}">
+        <Button Content="☰" Width="28" Height="28" CornerRadius="6" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0" Margin="0,6,0,0"
+                HorizontalAlignment="Center" Command="{Binding ToggleTocCommand}"/>
+        <TextBlock Text="目录" FontSize="10" FontWeight="Bold" Foreground="TextSecondary"
+                   HorizontalAlignment="Center" Margin="0,4,0,0"/>
+      </StackPanel>
+
+      <!-- ============ 4. document view ============ -->
+      <DocumentView Grid.Row="1" Grid.Column="1" Background="AppBackground"
+                    Book="{Binding Book}"
+                    PageIndex="{Binding PageIndex, Mode=TwoWay}"
+                    Zoom="{Binding Zoom, Mode=TwoWay}"
+                    ScrollOffset="{Binding ScrollOffset, Mode=TwoWay}"
+                    ViewMode="{Binding ViewMode, Mode=TwoWay}"
+                    Tool="{Binding Tool}"
+                    SelectionText="{Binding SelectionText, Mode=TwoWay}"
+                    SelectionSeq="{Binding SelectionSeq, Mode=TwoWay}"/>
+    </Grid>
+
+    <!-- ============ 5. dialogs ============ -->
+    <ContentDialog Title="Note" Message="{Binding NotePrompt}"
+                   IsOpen="{Binding NoteDialogOpen, Mode=TwoWay}"
+                   Result="{Binding NoteDialogResult, Mode=TwoWay}"
+                   PrimaryButtonText="Save" CloseButtonText="Cancel"/>
+    <ContentDialog Title="Save annotations?"
+                   Message="{Binding ClosePromptMessage}"
+                   IsOpen="{Binding ClosePromptOpen, Mode=TwoWay}"
+                   Result="{Binding ClosePromptResult, Mode=TwoWay}"
+                   PrimaryButtonText="Save" SecondaryButtonText="Don't save"
+                   CloseButtonText="Cancel"/>
+  </Grid>
+</Page>

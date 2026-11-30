@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PentPdf · PDF 阅读器 Web 原型</title>
+<style>
+  :root{
+    --navy:#232949; --navy-deep:#1B203C; --navy-soft:#303761;
+    --lime:#C9FF1A; --lime-dark:#9FD900;
+    --bg:#E8EAF4; --surface:#FFFFFF; --surface-alt:#F1F3F9;
+    --text:#23273D; --muted:#7E849B; --line:#E9EBF3;
+    --shadow:0 10px 30px rgba(35,41,73,.12);
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden}
+  body{background:var(--bg);color:var(--text);
+       font-family:Inter,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+       -webkit-font-smoothing:antialiased;transition:background .2s,color .2s}
+  body.dark{--bg:#12172B;--surface:#232949;--surface-alt:#1B203C;
+            --text:#F5F6FF;--muted:#B9BFD8;--line:#303761}
+  button,input,textarea{font-family:inherit}
+  button{color:inherit}
+
+  .app{height:100vh;height:100dvh;max-width:1800px;margin:0 auto;padding:10px;
+       display:flex;flex-direction:column}
+
+  /* ---------- title bar ---------- */
+  .titlebar{height:52px;flex:0 0 auto;background:var(--surface);
+            border:1px solid var(--line);border-bottom:0;
+            border-radius:var(--radius) var(--radius) 0 0;
+            display:flex;align-items:center;gap:18px;padding:0 14px}
+  .brand{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:800;letter-spacing:-.4px}
+  .brand-mark{width:32px;height:32px;border-radius:10px;background:var(--navy);
+              color:var(--lime);display:grid;place-items:center;font-weight:900;font-size:17px}
+  .brand-tag{font-size:9px;letter-spacing:1.2px;color:var(--muted);
+             border:1px solid var(--line);border-radius:20px;padding:3px 7px;font-weight:700}
+  .doc-meta{min-width:0;flex:1;display:flex;align-items:center;gap:8px;font-size:12px}
+  .doc-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}
+  .dirty{background:rgba(159,217,0,.16);color:var(--lime-dark);
+         border:1px solid rgba(159,217,0,.5);border-radius:20px;
+         padding:2px 8px;font-size:10px;font-weight:800}
+  body.dark .dirty{color:var(--lime)}
+  .dirty[hidden]{display:none}
+  .title-actions{display:flex;align-items:center;gap:8px}
+  .status-pill{display:flex;align-items:center;gap:7px;background:var(--surface-alt);
+               border:1px solid var(--line);border-radius:20px;padding:6px 11px;
+               font-size:11px;font-weight:700;color:var(--muted);max-width:260px;
+               white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--lime-dark);flex:0 0 auto}
+  .icon-btn{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);
+            background:var(--surface);color:var(--navy);font-weight:800;
+            cursor:pointer;display:grid;place-items:center}
+  body.dark .icon-btn{color:var(--lime)}
+  .icon-btn:hover{background:var(--surface-alt)}
+
+  /* ---------- menu bar ---------- */
+  .menubar{height:36px;flex:0 0 auto;background:var(--surface);
+           border-left:1px solid var(--line);border-right:1px solid var(--line);
+           border-bottom:1px solid var(--line);display:flex;align-items:stretch;padding:0 8px}
+  .menu{position:relative;display:flex;align-items:stretch}
+  .menu>button{border:0;background:transparent;padding:0 14px;font-size:12px;
+               font-weight:700;cursor:pointer;border-radius:8px 8px 0 0}
+  .menu>button:hover,.menu.open>button{background:var(--surface-alt)}
+  .menu-pop{display:none;position:absolute;top:100%;left:0;min-width:226px;z-index:50;
+            background:var(--surface);border:1px solid var(--line);border-radius:10px;
+            box-shadow:var(--shadow);padding:6px}
+  .menu.open>.menu-pop{display:block}
+  .menu-item{display:flex;align-items:center;justify-content:space-between;gap:26px;
+             width:100%;border:0;background:transparent;border-radius:7px;
+             padding:8px 10px;font-size:12px;cursor:pointer;text-align:left}
+  .menu-item:hover{background:var(--surface-alt)}
+  .menu-item .hint{color:var(--muted);font-size:11px;white-space:nowrap}
+  .check{display:inline-block;width:14px;color:var(--lime-dark);font-weight:900}
+  body.dark .check{color:var(--lime)}
+  .menu-sep{height:1px;background:var(--line);margin:5px 4px}
+  .submenu{position:relative}
+  .submenu>.menu-pop{left:100%;top:-6px}
+  .submenu:hover>.menu-pop{display:block}
+
+  /* ---------- command bar ---------- */
+  .commandbar{height:48px;flex:0 0 auto;background:var(--surface);
+              border-left:1px solid var(--line);border-right:1px solid var(--line);
+              border-bottom:1px solid var(--line);
+              display:flex;align-items:center;gap:4px;padding:0 10px}
+  .cmd{height:36px;min-width:38px;border:0;background:transparent;border-radius:9px;
+       padding:0 9px;display:flex;align-items:center;gap:6px;font-size:11px;
+       font-weight:700;cursor:pointer;white-space:nowrap}
+  .cmd:hover{background:var(--surface-alt)}
+  .cmd.active{background:rgba(201,255,26,.22);color:var(--navy)}
+  body.dark .cmd.active{color:var(--lime)}
+  .cmd .ico{font-size:15px;line-height:1}
+  .cmd-sep{width:1px;height:22px;background:var(--line);margin:0 4px;flex:0 0 auto}
+  .spacer{flex:1}
+
+  /* ---------- workspace ---------- */
+  .workspace{flex:1;min-height:0;display:grid;grid-template-columns:268px minmax(0,1fr);
+             background:var(--surface);border:1px solid var(--line);
+             border-top:0;border-radius:0 0 var(--radius) var(--radius);overflow:hidden}
+  .workspace.toc-hidden{grid-template-columns:0 minmax(0,1fr)}
+  .sidebar{min-width:0;display:flex;flex-direction:column;
+           border-right:1px solid var(--line);background:var(--surface);
+           transition:opacity .15s}
+  .workspace.toc-hidden .sidebar{opacity:0;pointer-events:none}
+  .side-tabs{height:42px;flex:0 0 auto;display:flex;border-bottom:1px solid var(--line)}
+  .side-tabs button{flex:1;border:0;border-bottom:2px solid transparent;background:transparent;
+                    font-size:12px;font-weight:800;color:var(--muted);cursor:pointer}
+  .side-tabs button.active{color:var(--text);border-bottom-color:var(--lime-dark)}
+  .side-tabs .badge{font-size:10px;color:var(--muted);margin-left:3px}
+  .panel-actions{flex:0 0 auto;display:flex;gap:6px;padding:9px 10px;
+                 border-bottom:1px solid var(--line)}
+  .mini-btn{border:1px solid var(--line);background:var(--surface);color:var(--muted);
+            border-radius:8px;padding:5px 8px;font-size:10px;font-weight:700;cursor:pointer}
+  .mini-btn:hover{background:var(--surface-alt)}
+  .side-panel{flex:1;min-height:0;overflow:auto}
+  .side-panel[hidden]{display:none}
+
+  .tree{list-style:none;margin:0;padding:8px}
+  .tree-children{list-style:none;margin:0;padding-left:14px}
+  .tree-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;
+            cursor:pointer;font-size:11px;color:var(--text)}
+  .tree-row:hover{background:var(--surface-alt)}
+  .tree-row.selected{background:rgba(201,255,26,.22)}
+  .tree-caret{width:14px;text-align:center;color:var(--muted);font-size:9px;flex:0 0 auto}
+  .tree-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tree-page{color:var(--muted);font-size:10px}
+
+  .annot{display:flex;gap:8px;padding:10px;border-bottom:1px solid var(--line);cursor:pointer}
+  .annot:hover{background:var(--surface-alt)}
+  .annot-mark{width:10px;height:10px;border-radius:3px;background:var(--lime-dark);
+              margin-top:3px;flex:0 0 auto}
+  .annot.note .annot-mark{background:#6FB1FF}
+  .annot-body{flex:1;min-width:0}
+  .annot-title{font-size:11px;font-weight:800}
+  .annot-quote{font-size:10px;color:var(--muted);line-height:1.5;margin-top:4px;
+               display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .annot-del{border:0;background:transparent;color:var(--muted);cursor:pointer;
+             font-size:13px;padding:0 2px;align-self:flex-start}
+  .annot-del:hover{color:#D9534F}
+  .empty-mini{padding:22px 12px;text-align:center;color:var(--muted);font-size:11px;line-height:1.7}
+
+  /* ---------- document view ---------- */
+  .reader{min-width:0;display:flex;flex-direction:column;background:var(--surface-alt)}
+  .readerbar{height:46px;flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
+             gap:12px;padding:0 14px;background:var(--surface);border-bottom:1px solid var(--line)}
+  .nav-group,.zoom-group{display:flex;align-items:center;gap:6px}
+  .nav-btn{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);
+           background:var(--surface);cursor:pointer;font-weight:800;font-size:12px}
+  .nav-btn:hover{background:var(--surface-alt)}
+  .page-box{font-size:11px;font-weight:800;color:var(--muted);min-width:74px;text-align:center}
+  .page-box input{width:36px;border:0;background:transparent;text-align:right;
+                  font-weight:800;color:var(--text);font-size:12px;padding:0}
+  .seg{display:flex;background:var(--surface);border:1px solid var(--line);
+       border-radius:10px;padding:3px;gap:2px}
+  .seg button{border:0;background:transparent;border-radius:8px;padding:5px 12px;
+              font-size:11px;font-weight:700;color:var(--muted);cursor:pointer}
+  .seg button.active{background:var(--navy);color:#fff}
+  body.dark .seg button.active{background:var(--lime);color:var(--navy)}
+  .zoom-label{min-width:48px;text-align:center;font-size:11px;font-weight:800;cursor:pointer}
+
+  .canvas{flex:1;min-height:0;overflow:auto;padding:22px;position:relative}
+  .canvas.tool-pan{cursor:grab}
+  .canvas.tool-pan:active{cursor:grabbing}
+  .canvas.tool-highlight .sheet,.canvas.tool-note .sheet{cursor:text}
+  .pages{display:flex;justify-content:center;align-items:flex-start;gap:16px;min-height:100%}
+  .pages.continuous{flex-direction:column;align-items:center}
+  .page-slot{flex:0 0 auto;position:relative}
+  .sheet{width:560px;min-height:760px;background:#fff;color:#23273D;
+         box-shadow:0 16px 40px rgba(35,41,73,.18);border-radius:3px;
+         padding:54px 58px;transform-origin:top left;position:relative}
+  .sheet-head{display:flex;justify-content:space-between;border-bottom:1px solid #E9EBF3;
+              padding-bottom:12px;margin-bottom:28px;font-size:10px;color:#7E849B;letter-spacing:.5px}
+  .sheet h2{font-size:22px;margin:0 0 18px;letter-spacing:-.4px}
+  .sheet p{font-size:13px;line-height:1.95;margin:0 0 14px;color:#404560}
+  .sheet mark.hl{background:rgba(201,255,26,.72);border-radius:3px;padding:1px 2px}
+  .sheet mark.note{background:rgba(111,177,255,.36);border-bottom:2px solid #6FB1FF;
+                   border-radius:2px;padding:1px 2px}
+  .note-pin{position:absolute;right:18px;top:70px;width:22px;height:22px;border-radius:50%;
+            background:#6FB1FF;color:#fff;display:grid;place-items:center;
+            font-size:10px;font-weight:800}
+  .page-no{position:absolute;left:0;right:0;bottom:20px;text-align:center;
+           font-size:10px;color:#9AA0B4}
+
+  /* ---------- status bar ---------- */
+  .statusbar{height:42px;flex:0 0 auto;margin-top:8px;display:grid;
+             grid-template-columns:1.7fr .7fr .7fr .8fr 1fr;gap:16px;align-items:center;
+             padding:0 14px;background:var(--surface);border:1px solid var(--line);
+             border-radius:12px}
+  .stat-label{font-size:9px;letter-spacing:.6px;color:var(--muted);
+              font-weight:800;margin-bottom:3px}
+  .stat-value{font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .meter{height:7px;border-radius:7px;background:var(--surface-alt);overflow:hidden;margin-top:4px}
+  .meter i{display:block;height:100%;width:0;border-radius:7px;
+           background:linear-gradient(90deg,var(--lime),var(--lime-dark));transition:width .15s}
+
+  /* ---------- dialogs / toast ---------- */
+  .overlay{position:fixed;inset:0;background:rgba(15,18,36,.55);
+           display:none;place-items:center;z-index:100}
+  .overlay.open{display:grid}
+  .dialog{width:min(460px,92vw);background:var(--surface);color:var(--text);
+          border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.3);padding:22px}
+  .dialog h3{margin:0 0 8px;font-size:16px}
+  .dialog p{margin:0;font-size:12px;color:var(--muted);line-height:1.6}
+  .dialog .quote{margin-top:10px;padding:9px 11px;border-left:3px solid var(--lime-dark);
+                 background:var(--surface-alt);border-radius:0 8px 8px 0;color:var(--text)}
+  .dialog textarea{width:100%;min-height:110px;resize:vertical;margin-top:12px;
+                   border:1px solid var(--line);border-radius:10px;
+                   background:var(--surface-alt);color:var(--text);padding:10px;
+                   font-size:12px;line-height:1.6}
+  .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+  .dlg-btn{border:1px solid var(--line);background:var(--surface);border-radius:9px;
+           padding:8px 14px;font-size:12px;font-weight:700;cursor:pointer}
+  .dlg-btn:hover{background:var(--surface-alt)}
+  .dlg-btn.primary{background:var(--lime);border-color:var(--lime);color:var(--navy)}
+  .dlg-btn.danger{color:#D9534F}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);
+         opacity:0;pointer-events:none;background:var(--navy);color:#fff;
+         padding:10px 16px;border-radius:10px;font-size:12px;font-weight:700;
+         transition:.2s;z-index:200;max-width:80vw;text-align:center}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  @media (max-width:1000px){
+    .brand-tag,.doc-meta{display:none}
+    .cmd .label{display:none}
+    .cmd{padding:0 8px}
+    .workspace{grid-template-columns:220px minmax(0,1fr)}
+    .statusbar{grid-template-columns:1.5fr .7fr .7fr .8fr}
+    .statusbar .stat:last-child{display:none}
+  }
+  @media (max-height:720px){
+    .sheet{padding:40px 46px;min-height:680px}
+    .page-slot{height:auto}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="titlebar">
+    <div class="brand">
+      <div class="brand-mark">P</div>
+      PentPdf <span class="brand-tag">PDFIUM · OFFLINE</span>
+    </div>
+    <div class="doc-meta">
+      <span class="doc-name" id="docName">sample.pdf</span>
+      <span class="dirty" id="dirtyFlag" hidden>未保存</span>
+    </div>
+    <div class="title-actions">
+      <div class="status-pill"><span class="dot"></span><span id="statusText">就绪</span></div>
+      <button class="icon-btn" id="tocBtn" title="显示/隐藏目录 (F9)">☰</button>
+      <button class="icon-btn" id="themeBtn" title="Light / Dark 主题">◐</button>
+    </div>
+  </header>
+
+  <nav class="menubar" id="menuBar">
+    <div class="menu">
+      <button>File</button>
+      <div class="menu-pop">
+        <button class="menu-item" data-act="open"><span>Open…</span><span class="hint">Ctrl+O</span></button>
+        <button class="menu-item" data-act="save"><span>Save annotations</span><span class="hint">Ctrl+S</span></button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-act="close"><span>Close</span><span class="hint">Ctrl+W</span></button>
+      </div>
+    </div>
+    <div class="menu">
+      <button>View</button>
+      <div class="menu-pop">
+        <button class="menu-item" data-act="zoomIn"><span>Zoom in</span><span class="hint">Ctrl++</span></button>
+        <button class="menu-item" data-act="zoomOut"><span>Zoom out</span><span class="hint">Ctrl+-</span></button>
+        <button class="menu-item" data-act="fit"><span>Fit width</span><span class="hint">100%</span></button>
+        <div class="menu-sep"></div>
+        <div class="submenu">
+          <button class="menu-item"><span>View mode</span><span class="hint">▸</span></button>
+          <div class="menu-pop">
+            <button class="menu-item" data-act="mode-single"><span><span class="check"></span>Single page</span></button>
+            <button class="menu-item" data-act="mode-two"><span><span class="check"></span>Two pages</span></button>
+            <button class="menu-item" data-act="mode-continuous"><span><span class="check"></span>Continuous scroll</span></button>
+          </div>
+        </div>
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-act="toggleToc"><span><span class="check"></span>Toggle TOC</span><span class="hint">F9</span></button>
+        <button class="menu-item" data-act="expandToc"><span>Expand TOC</span></button>
+        <button class="menu-item" data-act="collapseToc"><span>Collapse TOC</span></button>
+        <button class="menu-item" data-act="theme"><span><span class="check"></span>Dark theme</span></button>
+      </div>
+    </div>
+    <div class="menu">
+      <button>Annotate</button>
+      <div class="menu-pop">
+        <button class="menu-item" data-act="copy"><span>Copy selection</span><span class="hint">Ctrl+C</span></button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-act="highlight"><span>Highlight selection</span><span class="hint">Ctrl+H</span></button>
+        <button class="menu-item" data-act="note"><span>Add note…</span><span class="hint">Ctrl+M</span></button>
+        <button class="menu-item" data-act="delete"><span>Delete annotation</span></button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="commandbar">
+    <button class="cmd" data-act="open" title="打开 PDF"><span class="ico">▤</span><span class="label">Open</span></button>
+    <div class="cmd-sep"></div>
+    <button class="cmd" data-act="zoomOut" title="缩小"><span class="ico">−</span><span class="label">Out</span></button>
+    <button class="cmd" data-act="zoomIn" title="放大"><span class="ico">＋</span><span class="label">In</span></button>
+    <div class="cmd-sep"></div>
+    <button class="cmd" data-act="prev" title="上一页"><span class="ico">◀</span><span class="label">Prev</span></button>
+    <button class="cmd" data-act="next" title="下一页"><span class="ico">▶</span><span class="label">Next</span></button>
+    <div class="cmd-sep"></div>
+    <button class="cmd" data-act="tool-select" data-check="tool-select" title="选择文本"><span class="ico">▣</span><span class="label">Select</span></button>
+    <button class="cmd" data-act="tool-pan" data-check="tool-pan" title="拖动画布"><span class="ico">✥</span><span class="label">Pan</span></button>
+    <button class="cmd" data-act="tool-highlight" data-check="tool-highlight" title="高亮选区"><span class="ico">✎</span><span class="label">Highlight</span></button>
+    <button class="cmd" data-act="tool-note" data-check="tool-note" title="写笔记"><span class="ico">✐</span><span class="label">Note</span></button>
+    <div class="spacer"></div>
+    <button class="cmd" data-act="toggleToc" title="目录 (F9)"><span class="ico">☰</span><span class="label">TOC</span></button>
+  </div>
+
+  <div class="workspace" id="workspace">
+    <aside class="sidebar">
+      <div class="side-tabs">
+        <button class="active" data-tab="toc">目录</button>
+        <button data-tab="annot">注释 <span class="badge" id="tabAnnotCount">0</span></button>
+      </div>
+      <div class="panel-actions" id="tocActions">
+        <button class="mini-btn" data-act="expandToc">展开全部</button>
+        <button class="mini-btn" data-act="collapseToc">收缩全部</button>
+      </div>
+      <div class="side-panel" id="tocPanel"><ul class="tree" id="outlineTree"></ul></div>
+      <div class="side-panel" id="annotPanel" hidden><div id="annotList"></div></div>
+    </aside>
+
+    <main class="reader">
+      <div class="readerbar">
+        <div class="nav-group">
+          <button class="nav-btn" data-act="prev">◀</button>
+          <span class="page-box"><input id="pageInput" type="number" min="1" value="1"> / <span id="pageTotal">12</span></span>
+          <button class="nav-btn" data-act="next">▶</button>
+        </div>
+        <div class="seg" id="modeSeg">
+          <button data-act="mode-single">单页</button>
+          <button data-act="mode-two">双页</button>
+          <button data-act="mode-continuous">连续</button>
+        </div>
+        <div class="zoom-group">
+          <button class="nav-btn" data-act="zoomOut">−</button>
+          <span class="zoom-label" id="zoomLabel" data-act="fit" title="Fit width">100%</span>
+          <button class="nav-btn" data-act="zoomIn">＋</button>
+        </div>
+      </div>
+      <div class="canvas" id="canvas"><div class="pages" id="pages"></div></div>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <div class="stat">
+      <div class="stat-label">阅读进度</div>
+      <div class="meter"><i id="progressFill"></i></div>
+    </div>
+    <div class="stat"><div class="stat-label">页码</div><div class="stat-value" id="statPage">1 / 12</div></div>
+    <div class="stat"><div class="stat-label">缩放</div><div class="stat-value" id="statZoom">100%</div></div>
+    <div class="stat"><div class="stat-label">注释</div><div class="stat-value" id="statAnnot">0 条</div></div>
+    <div class="stat"><div class="stat-label">工具 / 选区</div><div class="stat-value" id="statTool">Select</div></div>
+  </footer>
+</div>
+
+<div class="overlay" id="noteModal">
+  <div class="dialog">
+    <h3>Add note</h3>
+    <p>选中的文字将作为笔记引用，保存在 <b>sample.pentpdf.json</b>。</p>
+    <div class="quote" id="noteQuote"></div>
+    <textarea id="noteText" placeholder="输入笔记内容…"></textarea>
+    <div class="dialog-actions">
+      <button class="dlg-btn" data-act="noteCancel">Cancel</button>
+      <button class="dlg-btn primary" data-act="noteSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="closeModal">
+  <div class="dialog">
+    <h3>Save annotations?</h3>
+    <p id="closeMsg"></p>
+    <div class="dialog-actions">
+      <button class="dlg-btn" data-act="closeCancel">Cancel</button>
+      <button class="dlg-btn danger" data-act="closeDiscard">Don't save</button>
+      <button class="dlg-btn primary" data-act="closeSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const $$ = (sel, root=document) => Array.prototype.slice.call((root||document).querySelectorAll(sel));
+  const clone = obj => JSON.parse(JSON.stringify(obj));
+  const TOTAL = 12;
+
+  const outline = [
+    {title:'封面', target:1},
+    {title:'1 概述', target:2, expanded:true, children:[
+      {title:'1.1 阅读器目标', target:2},
+      {title:'1.2 功能范围', target:3}
+    ]},
+    {title:'2 浏览模式', target:4, expanded:true, children:[
+      {title:'2.1 单页', target:4},
+      {title:'2.2 双页', target:5},
+      {title:'2.3 连续滚动', target:6}
+    ]},
+    {title:'3 文本与注释', target:7, expanded:false, children:[
+      {title:'3.1 文本选择', target:8},
+      {title:'3.2 高亮与笔记', target:9},
+      {title:'3.3 注释列表', target:9}
+    ]},
+    {title:'4 保存与关闭', target:10},
+    {title:'附录 A 快捷键', target:11},
+    {title:'附录 B 已知边界', target:12}
+  ];
+
+  const pageTitles = {
+    1:'封面', 2:'1 概述', 3:'1.2 功能范围', 4:'2 浏览模式',
+    5:'2.2 双页', 6:'2.3 连续滚动', 7:'3 文本与注释',
+    8:'3.1 文本选择', 9:'3.2 高亮与笔记', 10:'4 保存与关闭',
+    11:'附录 A 快捷键', 12:'附录 B 已知边界'
+  };
+  const pageLead = {
+    2:'在单页视图中，视口居中显示一页；缩放与页内滚动共用同一套坐标映射。',
+    4:'双页模式把目标页作为左页，右侧显示 PageIndex+1；末页无右页时留白。',
+    7:'拖选文字后可以复制、高亮或写笔记；注释列表支持跳转与删除。'
+  };
+  const genericParagraphs = [
+    'PentPdf 使用 PDFium 解析页面并绘制位图，文本层用于选择与命中测试。',
+    '普通滚轮在本页内滚动，Ctrl+滚轮缩放；PageUp / PageDown 翻页。',
+    '新增注释会标记文档为未保存；关闭时可在保存、不保存与取消之间选择。'
+  ];
+
+  const savedAnnotations = [
+    {id:'a1', page:2, kind:'highlight', quote:pageLead[2], note:''},
+    {id:'a2', page:4, kind:'note', quote:pageLead[4], note:'跳转时保证读到目标页。'}
+  ];
+
+  const state = {
+    page:1, zoom:100, mode:'single', tool:'select',
+    tocVisible:true, dark:false, dirty:false, tab:'toc',
+    annotations:clone(savedAnnotations),
+    saved:clone(savedAnnotations),
+    selection:'', noteQuote:'',
+    status:'就绪'
+  };
+
+  let toastTimer = 0;
+
+  function esc(s){
+    return String(s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+  }
+  function toast(msg){
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(()=>el.classList.remove('show'), 1800);
+  }
+  function setStatus(msg){ state.status = msg; updateUI(); }
+
+  function defaultQuote(page){
+    return pageLead[page] || pageTitles[page] || 'PentPdf sample';
+  }
+
+  function decorated(text, page){
+    let out = esc(text);
+    state.annotations.filter(a => a.page === page).forEach(a => {
+      const q = esc(a.quote || '');
+      if(q && out.indexOf(q) >= 0){
+        const cls = a.kind === 'note' ? 'note' : 'hl';
+        out = out.replace(q, '<mark class="'+cls+'">'+q+'</mark>');
+      }
+    });
+    return out;
+  }
+
+  function pageHTML(n){
+    const lead = pageLead[n] || genericParagraphs[0];
+    const others = genericParagraphs.slice(1);
+    const hasNote = state.annotations.some(a => a.page === n && a.kind === 'note');
+    return ''+
+      '<div class="sheet-head"><span>PENTPDF · 使用指南</span><span>本地渲染</span></div>'+
+      (hasNote ? '<div class="note-pin" title="本页有笔记">✐</div>' : '')+
+      '<h2>'+esc(pageTitles[n] || ('第 '+n+' 页'))+'</h2>'+
+      '<p>'+decorated(lead, n)+'</p>'+
+      '<p>'+decorated(others[0], n)+'</p>'+
+      '<p>'+decorated(others[1], n)+'</p>'+
+      '<div class="page-no">'+n+' / '+TOTAL+'</div>';
+  }
+
+  function renderPages(){
+    const pages = $('pages');
+    pages.className = 'pages' + (state.mode === 'continuous' ? ' continuous' : '');
+    pages.innerHTML = '';
+    let list;
+    if(state.mode === 'single') list = [state.page];
+    else if(state.mode === 'two') list = [state.page, state.page+1].filter(n => n <= TOTAL);
+    else list = Array.from({length:TOTAL}, (_,i)=>i+1);
+    const z = state.zoom / 100;
+    list.forEach(n => {
+      const slot = document.createElement('div');
+      slot.className = 'page-slot';
+      slot.dataset.page = n;
+      slot.style.width = (560*z)+'px';
+      slot.style.height = (760*z)+'px';
+      const sheet = document.createElement('div');
+      sheet.className = 'sheet';
+      sheet.dataset.page = n;
+      sheet.style.transform = 'scale('+z+')';
+      sheet.innerHTML = pageHTML(n);
+      slot.appendChild(sheet);
+      pages.appendChild(slot);
+    });
+  }
+
+  function buildNode(node){
+    const li = document.createElement('li');
+    const row = document.createElement('div');
+    row.className = 'tree-row' + (node.target === state.page ? ' selected' : '');
+    const caret = document.createElement('span');
+    caret.className = 'tree-caret';
+    caret.textContent = node.children ? (node.expanded ? '▾' : '▸') : '·';
+    if(node.children){
+      caret.addEventListener('click', e => {
+        e.stopPropagation();
+        node.expanded = !node.expanded;
+        renderTree();
+      });
+    }
+    const title = document.createElement('span');
+    title.className = 'tree-title';
+    title.textContent = node.title;
+    const pg = document.createElement('span');
+    pg.className = 'tree-page';
+    pg.textContent = node.target;
+    row.appendChild(caret); row.appendChild(title); row.appendChild(pg);
+    row.addEventListener('click', () => setPage(node.target));
+    li.appendChild(row);
+    if(node.children && node.expanded){
+      const ul = document.createElement('ul');
+      ul.className = 'tree-children';
+      node.children.forEach(c => ul.appendChild(buildNode(c)));
+      li.appendChild(ul);
+    }
+    return li;
+  }
+
+  function renderTree(){
+    const root = $('outlineTree');
+    root.innerHTML = '';
+    outline.forEach(n => root.appendChild(buildNode(n)));
+  }
+
+  function renderAnnotations(){
+    const list = $('annotList');
+    list.innerHTML = '';
+    $('tabAnnotCount').textContent = state.annotations.length;
+    if(!state.annotations.length){
+      list.innerHTML = '<div class="empty-mini">暂无注释<br>拖选文字后使用高亮或笔记工具。</div>';
+      return;
+    }
+    state.annotations.forEach(a => {
+      const row = document.createElement('div');
+      row.className = 'annot' + (a.kind === 'note' ? ' note' : '');
+      const mark = document.createElement('span');
+      mark.className = 'annot-mark';
+      const body = document.createElement('div');
+      body.className = 'annot-body';
+      const title = document.createElement('div');
+      title.className = 'annot-title';
+      title.textContent = '第 '+a.page+' 页 · '+(a.kind === 'note' ? '笔记' : '高亮');
+      const quote = document.createElement('div');
+      quote.className = 'annot-quote';
+      quote.textContent = a.note || a.quote;
+      const del = document.createElement('button');
+      del.className = 'annot-del';
+      del.title = '删除注释';
+      del.textContent = '✕';
+      del.addEventListener('click', e => { e.stopPropagation(); deleteAnnotation(a.id); });
+      body.appendChild(title); body.appendChild(quote);
+      row.appendChild(mark); row.appendChild(body); row.appendChild(del);
+      row.addEventListener('click', () => {
+        setPage(a.page);
+        if(state.mode === 'continuous') requestAnimationFrame(()=>scrollToPage(a.page));
+      });
+      list.appendChild(row);
+    });
+  }
+
+  function isChecked(expr){
+    if(expr.indexOf('mode:') === 0) return state.mode === expr.slice(5);
+    if(expr.indexOf('tool:') === 0) return state.tool === expr.slice(5);
+    if(expr === 'dark') return state.dark;
+    if(expr === 'toc') return state.tocVisible;
+    return false;
+  }
+
+  function updateUI(){
+    $('pageInput').value = state.page;
+    $('pageTotal').textContent = TOTAL;
+    $('zoomLabel').textContent = state.zoom + '%';
+    $('statPage').textContent = state.page + ' / ' + TOTAL;
+    $('statZoom').textContent = state.zoom + '%';
+    $('statAnnot').textContent = state.annotations.length + ' 条';
+    $('progressFill').style.width = Math.round(state.page / TOTAL * 100) + '%';
+    $('dirtyFlag').hidden = !state.dirty;
+    $('statusText').textContent = state.selection
+      ? '已选择 '+state.selection.length+' 个字符'
+      : state.status;
+    $('statTool').textContent = state.selection
+      ? state.tool+' · '+state.selection.length+' 字符'
+      : state.tool;
+
+    $('workspace').classList.toggle('toc-hidden', !state.tocVisible);
+    document.body.classList.toggle('dark', state.dark);
+    $('canvas').className = 'canvas tool-' + state.tool;
+
+    $$('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.act === 'mode-'+state.mode));
+    $$('.side-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
+    $('tocPanel').hidden = state.tab !== 'toc';
+    $('annotPanel').hidden = state.tab !== 'annot';
+    $('tocActions').style.display = state.tab === 'toc' ? 'flex' : 'none';
+
+    $$('[data-check]').forEach(el => {
+      const checked = isChecked(el.dataset.check);
+      const check = el.querySelector('.check');
+      if(check) check.textContent = checked ? '✓' : '';
+      if(el.classList.contains('cmd')) el.classList.toggle('active', checked);
+    });
+  }
+
+  function scrollToPage(n){
+    const canvas = $('canvas');
+    const slot = document.querySelector('.page-slot[data-page="'+n+'"]');
+    if(!slot) return;
+    const cr = canvas.getBoundingClientRect();
+    const sr = slot.getBoundingClientRect();
+    canvas.scrollTop = sr.top - cr.top + canvas.scrollTop - 14;
+  }
+
+  function setPage(n, opts){
+    opts = opts || {};
+    state.page = Math.max(1, Math.min(TOTAL, parseInt(n,10) || 1));
+    renderPages();
+    renderTree();
+    if(state.mode === 'continuous'){
+      if(opts.scroll !== false) requestAnimationFrame(()=>scrollToPage(state.page));
+    }else{
+      $('canvas').scrollTop = 0;
+    }
+    updateUI();
+  }
+
+  function setMode(mode){
+    state.mode = mode;
+    renderPages();
+    if(mode === 'continuous') requestAnimationFrame(()=>scrollToPage(state.page));
+    else $('canvas').scrollTop = 0;
+    updateUI();
+    setStatus('浏览模式：'+({single:'单页',two:'双页',continuous:'连续滚动'}[mode]));
+  }
+
+  function setZoom(z){
+    state.zoom = Math.max(50, Math.min(200, Math.round(z/25)*25));
+    renderPages();
+    updateUI();
+    setStatus('缩放 '+state.zoom+'%');
+  }
+
+  function setTool(tool){
+    state.tool = tool;
+    updateUI();
+    setStatus('工具：'+({select:'选择',pan:'平移',highlight:'高亮',note:'笔记'}[tool]));
+  }
+
+  function toggleToc(){
+    state.tocVisible = !state.tocVisible;
+    updateUI();
+    setStatus(state.tocVisible ? '目录已显示' : '目录已隐藏');
+  }
+
+  function expandToc(value){
+    outline.forEach(function walk(n){
+      if(n.children){ n.expanded = value; n.children.forEach(walk); }
+    });
+    renderTree();
+    setStatus(value ? '目录已全部展开' : '目录已全部收缩');
+  }
+
+  function addAnnotation(kind, quote){
+    state.annotations.push({
+      id:'a'+Date.now()+Math.random().toString(16).slice(2),
+      page:state.page, kind:kind, quote:quote || defaultQuote(state.page),
+      note:kind === 'note' ? state.noteQuote : ''
+    });
+    state.selection = '';
+    state.dirty = true;
+    renderPages();
+    renderAnnotations();
+    updateUI();
+    toast(kind === 'note' ? '已添加笔记' : '已添加高亮');
+    setStatus(kind === 'note' ? '笔记已添加' : '高亮已添加');
+  }
+
+  function deleteAnnotation(id){
+    state.annotations = state.annotations.filter(a => a.id !== id);
+    state.dirty = true;
+    renderPages();
+    renderAnnotations();
+    updateUI();
+    toast('已删除注释');
+  }
+
+  function saveAnnotations(){
+    state.saved = clone(state.annotations);
+    state.dirty = false;
+    updateUI();
+    toast('注释已保存到 sample.pentpdf.json');
+    setStatus('注释已保存');
+  }
+
+  function copySelection(){
+    const text = state.selection.trim();
+    if(!text){ toast('请先在页面上选择文本'); return; }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(()=>toast('已复制 '+text.length+' 个字符'));
+    }else{
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try{ document.execCommand('copy'); toast('已复制 '+text.length+' 个字符'); }catch(e){ toast('复制失败'); }
+      document.body.removeChild(ta);
+    }
+  }
+
+  function openNoteModal(){
+    $('noteQuote').textContent = state.noteQuote || defaultQuote(state.page);
+    $('noteText').value = '';
+    $('noteModal').classList.add('open');
+    setTimeout(()=>$('noteText').focus(), 0);
+  }
+
+  function closeNoteModal(){ $('noteModal').classList.remove('open'); }
+
+  function requestClose(){
+    if(!state.dirty){
+      toast('文档已关闭（原型演示）');
+      setStatus('文档已关闭');
+      return;
+    }
+    $('closeMsg').textContent = '“sample.pdf” 有 '+state.annotations.length+
+      ' 条未保存的注释。选择“Save”保存后关闭，或选择“Don’t save”放弃更改。';
+    $('closeModal').classList.add('open');
+  }
+
+  function closeCloseModal(){ $('closeModal').classList.remove('open'); }
+
+  function handleAction(act){
+    closeMenus();
+    if(act === 'open'){
+      state.page = 1; state.selection = '';
+      setPage(1);
+      toast('已打开 sample.pdf');
+      setStatus('已打开 sample.pdf');
+    }else if(act === 'save') saveAnnotations();
+    else if(act === 'close') requestClose();
+    else if(act === 'zoomIn') setZoom(state.zoom + 25);
+    else if(act === 'zoomOut') setZoom(state.zoom - 25);
+    else if(act === 'fit'){
+      setZoom(100);
+      toast('已适应页面宽度（原型按 100% 演示）');
+    }
+    else if(act === 'prev') setPage(state.mode === 'two' ? state.page-2 : state.page-1);
+    else if(act === 'next') setPage(state.mode === 'two' ? state.page+2 : state.page+1);
+    else if(act.indexOf('mode-') === 0) setMode(act.slice(5));
+    else if(act.indexOf('tool-') === 0) setTool(act.slice(5));
+    else if(act === 'toggleToc') toggleToc();
+    else if(act === 'expandToc') expandToc(true);
+    else if(act === 'collapseToc') expandToc(false);
+    else if(act === 'theme'){
+      state.dark = !state.dark;
+      updateUI();
+      setStatus(state.dark ? 'Dark theme' : 'Light theme');
+    }
+    else if(act === 'copy') copySelection();
+    else if(act === 'highlight'){
+      const text = state.selection.trim();
+      if(text) addAnnotation('highlight', text);
+      else { setTool('highlight'); toast('请在页面上拖选文字后添加高亮'); }
+    }
+    else if(act === 'note'){
+      state.noteQuote = state.selection.trim() || defaultQuote(state.page);
+      setTool('note');
+      openNoteModal();
+    }
+    else if(act === 'delete'){
+      if(state.annotations.length) deleteAnnotation(state.annotations[state.annotations.length-1].id);
+      else toast('当前没有注释');
+    }
+    else if(act === 'noteSave'){
+      const text = $('noteText').value.trim();
+      if(!text){ toast('请输入笔记内容'); return; }
+      state.noteQuote = $('noteQuote').textContent;
+      closeNoteModal();
+      addAnnotation('note', state.noteQuote);
+      state.annotations[state.annotations.length-1].note = text;
+      renderAnnotations();
+    }
+    else if(act === 'noteCancel') closeNoteModal();
+    else if(act === 'closeSave'){
+      closeCloseModal();
+      saveAnnotations();
+      toast('已保存并关闭（原型演示）');
+    }
+    else if(act === 'closeDiscard'){
+      closeCloseModal();
+      state.annotations = clone(state.saved);
+      state.dirty = false;
+      renderPages();
+      renderAnnotations();
+      updateUI();
+      toast('已放弃更改并关闭（原型演示）');
+    }
+    else if(act === 'closeCancel') closeCloseModal();
+  }
+
+  function closeMenus(){
+    $$('.menu').forEach(m => m.classList.remove('open'));
+  }
+
+  /* ---------- events ---------- */
+  $$('.menu > button').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const menu = btn.parentElement;
+      const wasOpen = menu.classList.contains('open');
+      closeMenus();
+      if(!wasOpen) menu.classList.add('open');
+    });
+  });
+
+  document.addEventListener('click', e => {
+    if(!e.target.closest('.menu')) closeMenus();
+  });
+
+  $$('[data-act]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      handleAction(el.dataset.act);
+    });
+  });
+
+  $$('.side-tabs button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.tab = btn.dataset.tab;
+      updateUI();
+    });
+  });
+
+  $('pageInput').addEventListener('change', e => setPage(e.target.value));
+  $('tocBtn').addEventListener('click', toggleToc);
+  $('themeBtn').addEventListener('click', () => handleAction('theme'));
+
+  $('canvas').addEventListener('mouseup', () => {
+    setTimeout(() => {
+      const sel = window.getSelection();
+      const text = sel ? sel.toString().trim() : '';
+      if(!text) return;
+      state.selection = text;
+      if(state.tool === 'highlight') addAnnotation('highlight', text);
+      else if(state.tool === 'note'){
+        state.noteQuote = text;
+        openNoteModal();
+      }else{
+        updateUI();
+      }
+    }, 0);
+  });
+
+  let scrollRaf = 0;
+  $('canvas').addEventListener('scroll', () => {
+    if(state.mode !== 'continuous' || scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      const canvas = $('canvas');
+      const cr = canvas.getBoundingClientRect();
+      let best = state.page, bestDist = Infinity;
+      $$('.page-slot').forEach(slot => {
+        const dist = Math.abs(slot.getBoundingClientRect().top - (cr.top + 18));
+        if(dist < bestDist){ bestDist = dist; best = parseInt(slot.dataset.page,10); }
+      });
+      if(best !== state.page){
+        state.page = best;
+        renderTree();
+        updateUI();
+      }
+    });
+  });
+
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape'){
+      closeMenus();
+      closeNoteModal();
+      closeCloseModal();
+      return;
+    }
+    const typing = /INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || '');
+    if(typing) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if(mod){
+      if(key === 'o'){ e.preventDefault(); handleAction('open'); }
+      else if(key === 's'){ e.preventDefault(); handleAction('save'); }
+      else if(key === 'w'){ e.preventDefault(); handleAction('close'); }
+      else if(key === 'c'){ e.preventDefault(); handleAction('copy'); }
+      else if(key === 'h'){ e.preventDefault(); handleAction('highlight'); }
+      else if(key === 'm'){ e.preventDefault(); handleAction('note'); }
+      else if(key === '+' || key === '='){ e.preventDefault(); handleAction('zoomIn'); }
+      else if(key === '-'){ e.preventDefault(); handleAction('zoomOut'); }
+    }else if(e.key === 'F9'){
+      e.preventDefault();
+      handleAction('toggleToc');
+    }
+  });
+
+  /* ---------- init ---------- */
+  renderPages();
+  renderTree();
+  renderAnnotations();
+  updateUI();
+})();
+</script>
+</body>
+</html>

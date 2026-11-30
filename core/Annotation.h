@@ -1,0 +1,56 @@
+// One highlight / note / annotation. Stored in a sidecar JSON next to the book.
+#pragma once
+
+#include "Core.h"
+#include "Mvvm.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace pent {
+
+enum class AnnotationKind : int { Highlight = 0, Underline = 1, Note = 2 };
+
+class Annotation final : public wui::ObservableObject {
+public:
+    explicit Annotation(std::wstring id) : id(std::move(id)) {
+        Title.Set(L"");
+        NoteText.Set(L"");
+        ListTitle.Set(L"");
+        Preview.Set(L"");
+        ColorBrush.Set(wui::Color{0.624f, 0.851f, 0.0f, 1.0f});
+        Make("Title", Title);
+        Make("NoteText", NoteText);
+        Make("ListTitle", ListTitle);
+        Make("Preview", Preview);
+        Make("ColorBrush", ColorBrush);
+    }
+
+    void RefreshPresentation() {
+        const bool isNote = kind == AnnotationKind::Note;
+        ListTitle.Set(L"第 " + std::to_wstring(page) + L" 页 · " + (isNote ? L"笔记" : L"高亮"));
+        Preview.Set(isNote && !note.empty() ? note : quote);
+        ColorBrush.Set(isNote ? wui::Color{0.435f, 0.694f, 1.0f, 1.0f}
+                              : wui::Color{0.624f, 0.851f, 0.0f, 1.0f});
+    }
+
+    std::wstring id;
+    AnnotationKind kind = AnnotationKind::Highlight;
+    std::wstring format;
+    std::wstring fileKey;
+    int page = 0;
+    std::vector<wui::Rect> quads;
+    std::wstring quote;
+    std::wstring note;
+    uint32_t color = 0xFFFFD54F; // AARRGGBB
+    std::wstring createdAt;
+
+    wui::ObservableProperty<std::wstring> Title{"Title"};
+    wui::ObservableProperty<std::wstring> NoteText{"NoteText"};
+    wui::ObservableProperty<std::wstring> ListTitle{"ListTitle"};
+    wui::ObservableProperty<std::wstring> Preview{"Preview"};
+    wui::ObservableProperty<wui::Color> ColorBrush{"ColorBrush"};
+};
+
+} // namespace pent

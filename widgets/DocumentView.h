@@ -1,0 +1,80 @@
+// The single document view used by PDF / EPUB / MOBI. Owns zoom, scroll,
+// selection and annotation painting; backends only supply Page data.
+#pragma once
+
+#include "Document.h"
+#include "Widget.h"
+
+#include <memory>
+#include <vector>
+
+namespace pent {
+
+class DocumentView final : public wui::Widget {
+public:
+    DocumentView();
+
+    wui::Size Measure(const wui::Size& available) override;
+    void Arrange(const wui::Rect& finalRect) override;
+    void OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette) override;
+
+    void OnPointerDown(const wui::Point& local) override;
+    void OnPointerMove(const wui::Point& local) override;
+    void OnPointerUp(const wui::Point& local) override;
+    bool OnPointerWheel(float deltaLines) override;
+    bool OnKeyDown(int vk, int modifiers) override;
+    bool Focusable() const override { return true; }
+
+    void OnSlotChanged(int slot, const wui::Value& value) override;
+
+private:
+    struct PageBox {
+        int page = 0;
+        wui::Rect rect{}; // unscrolled content coordinates (DIP)
+    };
+
+    void Layout();
+    float MaxScroll() const;
+    void ClampScroll();
+    void PublishScroll();
+    void PublishSelection();
+    void SetPage(int page);
+    void SetZoom(float zoom);
+    void UpdateSelection(const PageBox& box, int anchor, int caret);
+    const PageBox* BoxFor(int page) const;
+    std::shared_ptr<Book> CurrentBook() const;
+    float Zoom() const;
+    int Mode() const;
+    int Tool() const;
+    wui::Point ToPagePoint(const wui::Point& local, const PageBox& box) const;
+
+    int slotBackground_ = -1;
+    int slotBook_ = -1;
+    int slotPage_ = -1;
+    int slotZoom_ = -1;
+    int slotScroll_ = -1;
+    int slotMode_ = -1;
+    int slotTool_ = -1;
+    int slotSelText_ = -1;
+    int slotSelSeq_ = -1;
+
+    int page_ = 1;
+    float zoom_ = 1.0f;
+    float scroll_ = 0.0f;
+    int publishedSeq_ = 0;
+
+    bool dragging_ = false;
+    bool panning_ = false;
+    int dragPage_ = 0;
+    int dragAnchor_ = -1;
+    int dragCaret_ = -1;
+    wui::Point lastPointer_{0, 0};
+    bool writing_ = false;
+    std::vector<PageBox> boxes_;
+    float contentH_ = 0;
+};
+
+// Call once before RunSample() so WAML validation knows the custom element.
+void RegisterReaderTypes();
+
+} // namespace pent

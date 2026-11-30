@@ -1,0 +1,204 @@
+// PentPdf page ViewModel. Every name here is bound by Reader.waml.
+#pragma once
+
+#include "AnnotationStore.h"
+#include "Document.h"
+#include "FileDialog.h"
+#include "Mvvm.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace pent {
+
+class RelayObserver final : public wui::IPropertyObserver {
+public:
+    explicit RelayObserver(std::function<void(const wui::Value&)> cb) : cb_(std::move(cb)) {}
+    void OnSourceChanged(const wui::Value& value) override { if (cb_) cb_(value); }
+private:
+    std::function<void(const wui::Value&)> cb_;
+};
+
+class ReaderVm final : public wui::ObservableObject {
+public:
+    ReaderVm();
+
+    void SetDialogService(wui::IFileDialogService* service) { dialogs_ = service; }
+
+    // Commands (bound from WAML and from the accelerator table).
+    void OpenDocument();
+    void CloseActive();
+    void SaveAnnotations();
+    void ZoomIn();
+    void ZoomOut();
+    void FitWidth();
+    void PrevPage();
+    void NextPage();
+    void ToggleToc();
+    void ExpandAll();
+    void CollapseAll();
+    void SetViewMode(int mode);
+    void SetTool(int tool);
+    void SelectToc();
+    void SelectAnnotations();
+    void CopySelection();
+    void HighlightSelection();
+    void AddNote();
+    void DeleteAnnotation();
+    void RequestClose();
+    void ToggleTheme();
+
+    // Test-friendly entry point: no dialog, no OS dependencies beyond PDFium.
+    bool LoadPath(const std::wstring& path, std::wstring& error);
+    int AnnotationCount() const;
+    int TabCount() const;
+
+    // --- bound properties ---------------------------------------------------
+    wui::ObservableProperty<wui::RefPtr> Book{"Book"};
+    wui::ObservableProperty<wui::RefPtr> Outline{"Outline"};
+    wui::ObservableProperty<wui::RefPtr> Annotations{"Annotations"};
+    wui::ObservableProperty<wui::RefPtr> TocSelected{"TocSelected"};
+    wui::ObservableProperty<bool> TocVisible{"TocVisible", true};
+    wui::ObservableProperty<std::wstring> ColumnSpecs{"ColumnSpecs", L"268,1*"};
+    wui::ObservableProperty<wui::RefPtr> Documents{"Documents"};
+    wui::ObservableProperty<int> TabSelectedIndex{"TabSelectedIndex", -1};
+    wui::ObservableProperty<bool> TocTabActive{"TocTabActive", true};
+    wui::ObservableProperty<bool> AnnotTabActive{"AnnotTabActive", false};
+
+    wui::ObservableProperty<int> ViewMode{"ViewMode", 0};
+    wui::ObservableProperty<int> PageIndex{"PageIndex", 1};
+    wui::ObservableProperty<double> Zoom{"Zoom", 1.0};
+    wui::ObservableProperty<double> ScrollOffset{"ScrollOffset", 0.0};
+    wui::ObservableProperty<int> Tool{"Tool", 0};
+    wui::ObservableProperty<bool> PanActive{"PanActive", false};
+    wui::ObservableProperty<bool> HighlightActive{"HighlightActive", false};
+    wui::ObservableProperty<bool> NoteActive{"NoteActive", false};
+
+    wui::ObservableProperty<std::wstring> SelectionText{"SelectionText"};
+    wui::ObservableProperty<int> SelectionSeq{"SelectionSeq", 0};
+
+    wui::ObservableProperty<int> AnnotationIndex{"AnnotationIndex", -1};
+    wui::ObservableProperty<std::wstring> NotePrompt{"NotePrompt"};
+    wui::ObservableProperty<std::wstring> NoteDialogText{"NoteDialogText"};
+    wui::ObservableProperty<bool> NoteDialogOpen{"NoteDialogOpen", false};
+    wui::ObservableProperty<int> NoteDialogResult{"NoteDialogResult", -1};
+
+    wui::ObservableProperty<int> CloseRequested{"CloseRequested", -1};
+    wui::ObservableProperty<std::wstring> ClosePromptMessage{"ClosePromptMessage"};
+    wui::ObservableProperty<bool> ClosePromptOpen{"ClosePromptOpen", false};
+    wui::ObservableProperty<int> ClosePromptResult{"ClosePromptResult", -1};
+
+    wui::ObservableProperty<std::wstring> ActivePath{"ActivePath"};
+    wui::ObservableProperty<std::wstring> DocumentTitle{"DocumentTitle"};
+    wui::ObservableProperty<std::wstring> StatusText{"StatusText"};
+    wui::ObservableProperty<std::wstring> StatusLabel{"StatusLabel"};
+    wui::ObservableProperty<std::wstring> PageText{"PageText"};
+    wui::ObservableProperty<std::wstring> PageNumberText{"PageNumberText", L"1"};
+    wui::ObservableProperty<std::wstring> ZoomText{"ZoomText"};
+    wui::ObservableProperty<std::wstring> AnnotationCountText{"AnnotationCountText"};
+    wui::ObservableProperty<std::wstring> AnnotationTabText{"AnnotationTabText", L"注释"};
+    wui::ObservableProperty<std::wstring> ToolStatusText{"ToolStatusText", L"选择"};
+    wui::ObservableProperty<std::wstring> ModeHint{"ModeHint", L"单页"};
+    wui::ObservableProperty<bool> SelectToolActive{"SelectToolActive", true};
+    wui::ObservableProperty<bool> PanToolActive{"PanToolActive", false};
+    wui::ObservableProperty<bool> HighlightToolActive{"HighlightToolActive", false};
+    wui::ObservableProperty<bool> NoteToolActive{"NoteToolActive", false};
+    wui::ObservableProperty<bool> SingleModeActive{"SingleModeActive", true};
+    wui::ObservableProperty<bool> TwoModeActive{"TwoModeActive", false};
+    wui::ObservableProperty<bool> ContinuousModeActive{"ContinuousModeActive", false};
+    wui::ObservableProperty<wui::Color> SingleBg{"SingleBg"};
+    wui::ObservableProperty<wui::Color> SingleFg{"SingleFg"};
+    wui::ObservableProperty<wui::Color> TwoBg{"TwoBg"};
+    wui::ObservableProperty<wui::Color> TwoFg{"TwoFg"};
+    wui::ObservableProperty<wui::Color> ContinuousBg{"ContinuousBg"};
+    wui::ObservableProperty<wui::Color> ContinuousFg{"ContinuousFg"};
+    wui::ObservableProperty<double> ReadProgress{"ReadProgress", 1.0};
+    wui::ObservableProperty<bool> IsDirty{"IsDirty", false};
+    wui::ObservableProperty<bool> IsDark{"IsDark", false};
+
+    wui::ObservableProperty<wui::RefPtr> OpenCommand{"OpenCommand"};
+    wui::ObservableProperty<wui::RefPtr> CloseCommand{"CloseCommand"};
+    wui::ObservableProperty<wui::RefPtr> SaveAnnotationsCommand{"SaveAnnotationsCommand"};
+    wui::ObservableProperty<wui::RefPtr> ZoomInCommand{"ZoomInCommand"};
+    wui::ObservableProperty<wui::RefPtr> ZoomOutCommand{"ZoomOutCommand"};
+    wui::ObservableProperty<wui::RefPtr> FitCommand{"FitCommand"};
+    wui::ObservableProperty<wui::RefPtr> PrevPageCommand{"PrevPageCommand"};
+    wui::ObservableProperty<wui::RefPtr> NextPageCommand{"NextPageCommand"};
+    wui::ObservableProperty<wui::RefPtr> ToggleTocCommand{"ToggleTocCommand"};
+    wui::ObservableProperty<wui::RefPtr> ExpandAllCommand{"ExpandAllCommand"};
+    wui::ObservableProperty<wui::RefPtr> CollapseAllCommand{"CollapseAllCommand"};
+    wui::ObservableProperty<wui::RefPtr> SinglePageCommand{"SinglePageCommand"};
+    wui::ObservableProperty<wui::RefPtr> TwoPageCommand{"TwoPageCommand"};
+    wui::ObservableProperty<wui::RefPtr> ContinuousCommand{"ContinuousCommand"};
+    wui::ObservableProperty<wui::RefPtr> CopyCommand{"CopyCommand"};
+    wui::ObservableProperty<wui::RefPtr> HighlightCommand{"HighlightCommand"};
+    wui::ObservableProperty<wui::RefPtr> AddNoteCommand{"AddNoteCommand"};
+    wui::ObservableProperty<wui::RefPtr> DeleteAnnotationCommand{"DeleteAnnotationCommand"};
+    wui::ObservableProperty<wui::RefPtr> ThemeCommand{"ThemeCommand"};
+    wui::ObservableProperty<wui::RefPtr> SelectToolCommand{"SelectToolCommand"};
+    wui::ObservableProperty<wui::RefPtr> PanToolCommand{"PanToolCommand"};
+    wui::ObservableProperty<wui::RefPtr> HighlightToolCommand{"HighlightToolCommand"};
+    wui::ObservableProperty<wui::RefPtr> NoteToolCommand{"NoteToolCommand"};
+    wui::ObservableProperty<wui::RefPtr> SelectTocCommand{"SelectTocCommand"};
+    wui::ObservableProperty<wui::RefPtr> SelectAnnotationsCommand{"SelectAnnotationsCommand"};
+
+private:
+    struct DocState {
+        std::shared_ptr<::pent::Book> book;
+        std::shared_ptr<wui::ObservableList<OutlineNode>> outline;
+        std::wstring path;
+        std::wstring title;
+        int page = 1;
+        int viewMode = 0;
+        double zoom = 1.0;
+        bool dirty = false;
+    };
+
+    template <class T>
+    void Watch(wui::ObservableProperty<T>& prop,
+               std::function<void(const wui::Value&)> cb) {
+        auto observer = std::make_unique<RelayObserver>(std::move(cb));
+        prop.Subscribe(observer.get());
+        observers_.push_back(std::move(observer));
+    }
+
+    void BindCommand(const char* name, wui::ObservableProperty<wui::RefPtr>& prop,
+                     std::function<void()> fn);
+    void AddOutlineBranch(const std::shared_ptr<OutlineNode>& node);
+    static OutlineNode* FindNode(const std::shared_ptr<OutlineNode>& node,
+                                 wui::RefPtr target);
+    void ExpandBranch(const std::shared_ptr<OutlineNode>& node, bool expanded);
+    std::shared_ptr<pent::Book> CurrentBook() const;
+    void RefreshStatus();
+    void SyncTool(int tool);
+
+    void OnTocSelected(const wui::Value& v);
+    void OnSelectionChanged(const wui::Value& v);
+    void OnCloseRequested(const wui::Value& v);
+    void OnCloseResult(const wui::Value& v);
+    void OnNoteResult(const wui::Value& v);
+    void OnAnnotationSelected(const wui::Value& v);
+    void OnTabSelectedIndex(const wui::Value& v);
+    void OnPageNumberText(const wui::Value& v);
+    void SaveActiveToState();
+    void ActivateTab(int index);
+    void RemoveTab(int index);
+    void UpdateActiveTabModel();
+
+    wui::IFileDialogService* dialogs_ = nullptr;
+    std::shared_ptr<wui::ObservableList<OutlineNode>> outline_;
+    std::shared_ptr<wui::ObservableList<wui::TabEntryModel>> documents_;
+    std::vector<std::shared_ptr<DocState>> states_;
+    int activeTab_ = -1;
+    int pendingCloseTab_ = -1;
+    bool switching_ = false;
+    std::vector<std::shared_ptr<wui::RelayCommand>> commands_;
+    std::vector<std::unique_ptr<wui::IPropertyObserver>> observers_;
+
+    pent::Selection pendingNote_;
+    bool busy_ = false;
+};
+
+} // namespace pent

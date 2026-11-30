@@ -1,0 +1,225 @@
+// PentPdf entry point. Registers the custom WAML element, PDFium and the OS
+// services, then hands the window to Werfs' shared SampleHost.
+#include "AnnotationStore.h"
+#include "DocumentView.h"
+#include "FileDialog.h"
+#include "PdfDocument.h"
+#include "PentResource.h"
+#include "ReaderVm.h"
+#include "SampleHost.h"
+
+#include <windows.h>
+#include <shellapi.h>
+
+#include <cstdio>
+#include <memory>
+#include <string>
+
+namespace {
+
+std::shared_ptr<pent::ReaderVm> g_vm;
+std::unique_ptr<wui::IFileDialogService> g_dialogs;
+std::wstring g_fixtureNote;
+
+bool HasSwitch(const wchar_t* text) {
+    return wcsstr(GetCommandLineW(), text) != nullptr;
+}
+
+wui::Color Rgb(uint32_t argb) {
+    return wui::Color{static_cast<float>((argb >> 16) & 0xFF) / 255.0f,
+                      static_cast<float>((argb >> 8) & 0xFF) / 255.0f,
+                      static_cast<float>(argb & 0xFF) / 255.0f,
+                      static_cast<float>((argb >> 24) & 0xFF) / 255.0f};
+}
+
+// Vokonote-inspired palette: navy + lime + white cards. Two full palettes so
+// the theme toggle still works with the host's paletteProvider hook.
+wui::ThemePalette DesignPalette(bool dark) {
+    wui::ThemePalette p{};
+    auto set = [&](wui::Token token, uint32_t argb) {
+        p.colors[static_cast<int>(token)] = Rgb(argb);
+    };
+    if (!dark) {
+        set(wui::Token::AppBackground, 0xFFE8EAF4);
+        set(wui::Token::CardBackground, 0xFFFFFFFF);
+        set(wui::Token::CardBorder, 0xFFE9EBF3);
+        set(wui::Token::TextPrimary, 0xFF23273D);
+        set(wui::Token::TextSecondary, 0xFF7E849B);
+        set(wui::Token::TextDisabled, 0xFFA6ABBE);
+        set(wui::Token::Accent, 0xFF9FD900);
+        set(wui::Token::TextOnAccent, 0xFF1B203C);
+        set(wui::Token::ControlFill, 0xFFF1F3F9);
+        set(wui::Token::ControlFillHover, 0xFFE8EAF4);
+        set(wui::Token::ControlFillPressed, 0xFFD9DDE9);
+        set(wui::Token::Selection, 0x66C9FF1A);
+    } else {
+        set(wui::Token::AppBackground, 0xFF1B203C);
+        set(wui::Token::CardBackground, 0xFF232949);
+        set(wui::Token::CardBorder, 0xFF303761);
+        set(wui::Token::TextPrimary, 0xFFF5F6FF);
+        set(wui::Token::TextSecondary, 0xFFB9BFD8);
+        set(wui::Token::TextDisabled, 0xFF7E849B);
+        set(wui::Token::Accent, 0xFFC9FF1A);
+        set(wui::Token::TextOnAccent, 0xFF1B203C);
+        set(wui::Token::ControlFill, 0xFF303761);
+        set(wui::Token::ControlFillHover, 0xFF3A426F);
+        set(wui::Token::ControlFillPressed, 0xFF454E80);
+        set(wui::Token::Selection, 0x66C9FF1A);
+    }
+    return p;
+}
+
+const wui::ThemePalette g_lightPalette = DesignPalette(false);
+const wui::ThemePalette g_darkPalette = DesignPalette(true);
+
+// In --selftest mode, exercising PDFium matters as much as compiling the markup.
+// Look for a fixture next to the exe, one level up, or in the source tree.
+std::wstring FindFixture() {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir(exe);
+    const size_t slash = dir.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) dir.resize(slash);
+    const wchar_t* candidates[] = {
+        L"tests\\fixtures\\sample.pdf",
+        L"..\\tests\\fixtures\\sample.pdf",
+        L"..\\..\\tests\\fixtures\\sample.pdf",
+    };
+    for (const wchar_t* rel : candidates) {
+        const std::wstring path = dir + L"\\" + rel;
+        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return path;
+    }
+    return {};
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    pent::RegisterReaderTypes(); // must precede RunSample: it compiles the markup
+    pent::InitPdfium();
+
+    g_vm = std::make_shared<pent::ReaderVm>();
+    g_dialogs.reset(wui::CreateWin32FileDialogService());
+    wui::SetFileDialogService(g_dialogs.get());
+    g_vm->SetDialogService(g_dialogs.get());
+
+    // Optional direct open: PentPdf.exe --doc=<file.pdf>. A switch form is
+    // required because SampleHost treats any bare argument as a WAML path.
+    {
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (argv) {
+            for (int i = 1; i < argc; ++i) {
+                const std::wstring arg(argv[i]);
+                constexpr const wchar_t* kPrefix = L"--doc=";
+                if (arg.rfind(kPrefix, 0) != 0) continue;
+                std::wstring error;
+                const std::wstring path = arg.substr(6);
+                if (g_vm->LoadPath(path, error)) g_fixtureNote = L"opened: " + path;
+                break;
+            }
+            LocalFree(argv);
+        }
+    }
+
+    if (HasSwitch(L"--selftest")) {
+        std::wstring fixture = FindFixture();
+        if (!fixture.empty()) {
+            std::wstring error;
+            if (!g_vm->LoadPath(fixture, error)) {
+                g_fixtureNote = L"pdf fixture failed: " + error;
+            } else {
+                auto book = pent::AsBook(g_vm->Book.Get());
+                if (book && book->doc) {
+                    const auto page = book->doc->RenderPage(1, 1.0f, 1.0f);
+                    const auto text = book->doc->TextForRange(1, 0, 7);
+                    g_fixtureNote = L"pdf fixture: " + fixture +
+                                    L", pages=" + std::to_wstring(book->doc->PageCount()) +
+                                    L", spans=" + std::to_wstring(page.spans.size()) +
+                                    L", pixels=" + std::to_wstring(page.bitmap.pixels.size()) +
+                                    L", text='" + text + L"'";
+                    // Exercise annotation storage and the close-confirm flow headlessly.
+                    wchar_t tmpDir[MAX_PATH]{};
+                    GetTempPathW(MAX_PATH, tmpDir);
+                    const std::wstring sidecar = std::wstring(tmpDir) + L"pentpdf_selftest.json";
+                    book->annotations->SetSidecar(sidecar);
+                    auto select = [&] {
+                        book->selection.page = 1;
+                        book->selection.start = 0;
+                        book->selection.end = 7;
+                        book->selection.quads = book->doc->QuadsForRange(1, 0, 7);
+                        book->selection.text = book->doc->TextForRange(1, 0, 7);
+                    };
+                    select(); g_vm->HighlightSelection();
+                    const bool dirtyAfterAdd = g_vm->IsDirty.Get();
+                    g_vm->SaveAnnotations();
+                    book->annotations->Load(); // round-trip through JSON
+                    const int savedCount = book->annotations->Count();
+                    select(); g_vm->HighlightSelection();
+                    g_vm->RequestClose();
+                    const bool promptShown = g_vm->ClosePromptOpen.Get();
+                    g_vm->ClosePromptResult.Set(0); // Cancel: document must survive
+                    const bool survived = g_vm->Book.Get() != nullptr;
+                    select(); g_vm->AddNote();
+                    g_vm->NoteDialogText.Set(L"selftest note");
+                    g_vm->NoteDialogResult.Set(1); // Save
+                    const int afterNote = book->annotations->Count();
+                    DeleteFileW(sidecar.c_str());
+                    g_fixtureNote += L", annotate=" + std::to_wstring(dirtyAfterAdd) +
+                                     L"/" + std::to_wstring(savedCount) +
+                                     L", closePrompt=" + std::to_wstring(promptShown) +
+                                     L"/" + std::to_wstring(survived) +
+                                     L", notes=" + std::to_wstring(afterNote);
+
+                    // Multi-document tabs: open a second document, then switch back.
+                    std::wstring tabError;
+                    const bool secondLoaded = g_vm->LoadPath(fixture, tabError);
+                    const int tabCount = g_vm->TabCount();
+                    auto secondBook = pent::AsBook(g_vm->Book.Get());
+                    g_vm->TabSelectedIndex.Set(0);
+                    auto restored = pent::AsBook(g_vm->Book.Get());
+                    const bool tabSwitchOk = secondLoaded && tabCount == 2 &&
+                                             secondBook && secondBook != book && restored == book;
+                    g_fixtureNote += L", tabs=" + std::to_wstring(tabCount) +
+                                     L", tabSwitch=" + std::to_wstring(tabSwitchOk);
+                } else {
+                    g_fixtureNote = L"pdf fixture loaded but no book";
+                }
+            }
+        } else {
+            g_fixtureNote = L"pdf fixture: NOT FOUND";
+        }
+    }
+
+    sample::HostOptions options;
+    options.resourceType = WAML_RESOURCE_TYPE;
+    options.resourceId = IDR_WAML_PENT;
+    options.relativePath = "app\\Reader.waml";
+    options.title = L"PentPdf";
+    options.widthDip = 1440.0f;
+    options.heightDip = 900.0f;
+    options.themeProperty = L"IsDark";
+    options.paletteProvider = []() -> const wui::ThemePalette* {
+        return g_vm && g_vm->IsDark.Get() ? &g_darkPalette : &g_lightPalette;
+    };
+    options.accelerators = {
+        {L"Ctrl+O", g_vm->OpenCommand.Get()},
+        {L"Ctrl+S", g_vm->SaveAnnotationsCommand.Get()},
+        {L"Ctrl+W", g_vm->CloseCommand.Get()},
+        {L"Ctrl+C", g_vm->CopyCommand.Get()},
+        {L"Ctrl+H", g_vm->HighlightCommand.Get()},
+        {L"Ctrl+M", g_vm->AddNoteCommand.Get()},
+        {L"Ctrl++", g_vm->ZoomInCommand.Get()},
+        {L"Ctrl+-", g_vm->ZoomOutCommand.Get()},
+        {L"F9", g_vm->ToggleTocCommand.Get()},
+    };
+
+    const int code = sample::RunSample(instance, options,
+                                       std::static_pointer_cast<wui::RefObject>(g_vm));
+    if (HasSwitch(L"--selftest") && !g_fixtureNote.empty()) {
+        std::printf("%ls\n", g_fixtureNote.c_str());
+    }
+    sample::Shutdown();
+    pent::ShutdownPdfium();
+    return code;
+}

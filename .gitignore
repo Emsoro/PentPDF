@@ -30,3 +30,9 @@
 *.exe
 *.out
 *.app
+
+# Local build outputs
+/build/
+/vc140.pdb
+/design/wpf/bin/
+/design/wpf/obj/
