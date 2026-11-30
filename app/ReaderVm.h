@@ -115,7 +115,7 @@ public:
     wui::ObservableProperty<wui::Color> TwoFg{"TwoFg"};
     wui::ObservableProperty<wui::Color> ContinuousBg{"ContinuousBg"};
     wui::ObservableProperty<wui::Color> ContinuousFg{"ContinuousFg"};
-    wui::ObservableProperty<double> ReadProgress{"ReadProgress", 1.0};
+    wui::ObservableProperty<double> ReadProgress{"ReadProgress", 0.0};
     wui::ObservableProperty<bool> IsDirty{"IsDirty", false};
     wui::ObservableProperty<bool> IsDark{"IsDark", false};
 

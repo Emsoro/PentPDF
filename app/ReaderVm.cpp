@@ -347,7 +347,7 @@ void ReaderVm::RefreshStatus() {
         AnnotationCountText.Set(L"0 条");
         AnnotationTabText.Set(L"注释");
         ToolStatusText.Set(L"选择");
-        ReadProgress.Set(1.0);
+        ReadProgress.Set(0.0);
         return;
     }
     const int count = book->doc->PageCount();

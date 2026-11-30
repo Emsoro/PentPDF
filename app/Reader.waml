@@ -87,7 +87,7 @@
 
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/zoom_out.svg" Width="14" Height="14"
+              <SvgImage Source="app/resources/icons/zoom_out.svg" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -97,7 +97,7 @@
                        TextAlignment="Center" VerticalAlignment="Center"/>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/zoom_in.svg" Width="14" Height="14"
+              <SvgImage Source="app/resources/icons/zoom_in.svg" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -107,7 +107,7 @@
 
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/page_prev.svg" Width="16" Height="16"
+              <SvgImage Source="app/resources/icons/page_prev.svg" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -124,7 +124,7 @@
             </StackPanel>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/page_next.svg" Width="16" Height="16"
+              <SvgImage Source="app/resources/icons/page_next.svg" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -134,7 +134,6 @@
 
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
                       HorizontalAlignment="Center" VerticalAlignment="Center">
-            <TextBlock Text="{Binding DocumentTitle}" FontSize="12" FontWeight="Bold"/>
             <Border CornerRadius="10" Padding="6,2" Background="ControlFill"
                     Visibility="{Binding IsDirty, Converter=BoolToVisibility}">
               <TextBlock Text="未保存" FontSize="10" FontWeight="Bold" Foreground="Accent"/>
@@ -156,7 +155,7 @@
           <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,1*">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
               <TextBlock Text="进度" FontSize="9" FontWeight="Bold" Foreground="TextSecondary"/>
-              <ProgressBar Width="60" Height="6" Margin="6,0,0,0" Maximum="1"
+              <ProgressBar Width="60" Height="4" Margin="6,0,0,0" Maximum="1"
                            Value="{Binding ReadProgress}" Foreground="Accent" Background="ControlFill"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
