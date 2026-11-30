@@ -115,12 +115,13 @@
             </Grid>
             <TextBox Text="{Binding PageNumberText, Mode=TwoWay}" Width="22" Height="26"
                      FontSize="11" TextAlignment="Center" VerticalAlignment="Center"
-                     Padding="0" BorderThickness="0" Background="#00000000"
+                     Padding="0,8,0,0" BorderThickness="0" Background="#00000000"
                      Foreground="TextPrimary" FontWeight="Bold"/>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="1,0,0,0">
-              <TextBlock Text="/ " FontSize="11" FontWeight="Bold" Foreground="TextSecondary"/>
-              <TextBlock Text="{Binding PageTotalText}" FontSize="11" FontWeight="Bold"
-                         Foreground="TextSecondary"/>
+              <TextBlock Text="/ " Height="26" FontSize="11" FontWeight="Bold"
+                         Foreground="TextSecondary" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding PageTotalText}" Height="26" FontSize="11" FontWeight="Bold"
+                         Foreground="TextSecondary" VerticalAlignment="Center"/>
             </StackPanel>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
@@ -138,7 +139,7 @@
                     Visibility="{Binding IsDirty, Converter=BoolToVisibility}">
               <TextBlock Text="未保存" FontSize="10" FontWeight="Bold" Foreground="Accent"/>
             </Border>
-            <Border CornerRadius="10" Padding="8,2" Background="ControlFill" MaxWidth="300">
+            <Border Height="22" CornerRadius="11" Padding="8,2" Background="ControlFill" MaxWidth="300">
               <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                 <Shape Kind="Ellipse" ShapeWidth="7" ShapeHeight="7" Fill="Accent"/>
                 <TextBlock Text="{Binding StatusLabel}" FontSize="10" FontWeight="Bold"
@@ -225,7 +226,8 @@
           <Button Content="收缩全部" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
                   Command="{Binding CollapseAllCommand}"/>
         </StackPanel>
-        <Grid Grid.Row="1">
+        <ScrollViewer Grid.Row="1" ShowScrollBar="True">
+          <Grid>
           <TreeView ItemsSource="{Binding Outline}" Padding="6,2"
                     SelectedItem="{Binding TocSelected, Mode=TwoWay}"
                     Visibility="{Binding TocTabActive, Converter=BoolToVisibility}"/>
@@ -247,7 +249,8 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-        </Grid>
+          </Grid>
+        </ScrollViewer>
       </Grid>
 
       <StackPanel Grid.Row="1" Grid.Column="0" Background="CardBackground"
