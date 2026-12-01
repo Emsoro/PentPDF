@@ -254,15 +254,19 @@ void DocumentView::Arrange(const wui::Rect& finalRect) {
     const float oldWidth = bounds_.w;
     Widget::Arrange(finalRect);
     if (Mode() == 2) {
-        // Continuous mode always aligns the page width with the view -- at
-        // startup, on maximize and on restore. A recorded zoom would show up
-        // here wildly over- or under-sized (a maximized session records 200%+
-        // that then lands in a small window). Manual zoom still works until the
-        // next window resize re-fits it. The first Arrange can run before the
-        // ViewMode binding has synced, so also arm the pending flag and let the
-        // first paint settle it.
-        pendingFitWidth_ = true;
-        ApplyZoom(FitWidthZoom());
+        // Continuous mode aligns the page width with the view -- at startup, on
+        // maximize and on restore. Re-fit ONLY when the view width actually
+        // changed: every zoom publish refreshes the toolbar page label, which
+        // re-measures the tree and lands back in this Arrange. Re-fitting there
+        // would stomp manual zoom right back to the fit value, making the zoom
+        // controls look dead. The first Arrange can run before the ViewMode
+        // binding has synced, so also arm the pending flag and let the first
+        // paint settle it.
+        if (firstLayout || std::fabs(finalRect.w - fittedWidth_) > 0.5f) {
+            fittedWidth_ = finalRect.w;
+            pendingFitWidth_ = true;
+            ApplyZoom(FitWidthZoom());
+        }
     } else if (!firstLayout && std::fabs(finalRect.w - oldWidth) > 0.5f) {
         // Single/two-page modes: keep the page's fill fraction constant while
         // the window changes size, so maximizing scales the page up to use the

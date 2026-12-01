@@ -74,6 +74,7 @@ private:
     float zoom_ = 1.0f;
     float scroll_ = 0.0f;
     bool pendingFitWidth_ = false;
+    float fittedWidth_ = 0.0f; // view width the continuous-mode fit last used
     float wheelAccum_ = 0.0f; // wheel lines since the last paged turn
     int publishedSeq_ = 0;
 
