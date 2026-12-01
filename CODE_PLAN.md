@@ -529,9 +529,33 @@ pwsh -File build.ps1 release -Run      # 构建并跑 --selftest
                                        # 因为 SampleHost 把裸参数当 WAML 路径）
 ```
 
-### 待办 M3 / M4
+### 补充实施（2026-12-01）
 
-- EPUB（zip + XML 解析 → flow layout → 与 PDF 共用选区/注释模型）
+**工具栏第二行：高亮 / 笔记 / 笔绘的笔形与颜色**
+- `Reader.waml` 顶部区由 60 DIP 扩为 96 DIP，第二行放置 3 组 `RadioButton`：
+  - 高亮：荧光块 / 下划线 / 删除线 × 6 色；
+  - 笔记：便签方块 / 圆形标记 × 6 色；
+  - 笔绘：圆头 / 方头、细 / 中 / 粗 × 6 色。
+- `Book` 新增当前样式字段；`ReaderVm` 用 `BindStyleFlag` 把单选组推送到活动 Book，
+  新注释从 Book 取颜色 / 形状；`DocumentView` 用 Book 样式绘制实时笔迹与注释。
+- `Annotation` 新增 `StrikeThrough`、`markerShape`、`inkTip`，全部随 sidecar JSON 持久化；
+  注释列表色块改用注释自身颜色。
+
+**M3 EPUB（已实现，简化排版）**
+- `backends/epub/EpubDocument.*`：自包含 ZIP 读取（zlib raw inflate）+ 轻量 XML 扫描，
+  解析 `container.xml` → OPF manifest/spine → nav.xhtml / toc.ncx；XHTML 提取标题 / 段落 /
+  列表文本与粗体，按固定页宽折行分页。
+- `IDocument::Format()`、`Page::flow`、`TextSpan` 的 paint 字段让 DocumentView 用
+  `PaintCtx::DrawText` 绘制 EPUB 文本；选区 / 搜索 / 注释 / 目录与 PDF 完全共用。
+- `ReaderVm::LoadPath` 按扩展名分派，`App.cpp` 的打开过滤器 / 拖放 / `--doc=` 与 selftest
+  均支持 `.epub`；新增 `tests/fixtures/sample.epub`。
+- `build.ps1` 纳入 `backends\epub` 与静态 `zlib.lib`。`dumpbin /dependents` 仍只有系统 DLL。
+
+当前 selftest：`150 nodes / 130 bindings / 0 errors`、`SELFTEST OK`，
+`epub pages=2, toc=2, styles=1`。
+
+### 待办 M4
+
 - MOBI（vendor libmobi；不达标则按用户许可降级）
 
 ### 已知边界

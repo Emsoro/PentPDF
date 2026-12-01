@@ -23,6 +23,7 @@ public:
     bool Open(const std::wstring& path, std::wstring& error) override;
     void Close() override;
     const std::wstring& Path() const override { return path_; }
+    std::wstring Format() const override { return L"pdf"; }
     int PageCount() const override;
     wui::Size PageSize(int page, float scale) const override;
     std::vector<std::shared_ptr<OutlineNode>> Outline() const override;

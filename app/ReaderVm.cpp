@@ -1,10 +1,12 @@
 #include "ReaderVm.h"
 
+#include "EpubDocument.h"
 #include "PdfDocument.h"
 #include "TextInput.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cwctype>
 
 #define REG(name) Make(#name, name)
 
@@ -16,6 +18,16 @@ constexpr int kToolPan = 1;
 constexpr int kToolHighlight = 2;
 constexpr int kToolNote = 3;
 constexpr int kToolInk = 4;
+
+// Palettes shared by the second toolbar row. Highlights are drawn translucent,
+// notes/ink at full opacity; the exact ARGB is stored in the sidecar.
+constexpr uint32_t kHighlightColors[6] = {
+    0xFFFFD54F, 0xFF9FD900, 0xFFFF7EB6, 0xFF7EC8FF, 0xFFFFA64F, 0xFFB79CFF};
+constexpr uint32_t kNoteColors[6] = {
+    0xFFFFD54F, 0xFF9FD900, 0xFFFF7EB6, 0xFF7EC8FF, 0xFFFFA64F, 0xFFB79CFF};
+constexpr uint32_t kInkColors[6] = {
+    0xFF23273D, 0xFFFF4D4D, 0xFF2563EB, 0xFF2E9E5B, 0xFFFF9F0A, 0xFF8E5BD6};
+constexpr float kInkWidths[3] = {1.2f, 2.2f, 4.0f};
 
 std::wstring Stamp() {
     const auto t = std::chrono::system_clock::now().time_since_epoch().count();
@@ -46,6 +58,16 @@ ReaderVm::ReaderVm()
     REG(PageText); REG(PageNumberText); REG(PageTotalText); REG(ZoomText); REG(AnnotationCountText); REG(ModeHint);
     REG(AnnotationTabText); REG(ToolStatusText);
     REG(SelectToolActive); REG(PanToolActive); REG(HighlightToolActive); REG(NoteToolActive); REG(InkToolActive);
+    REG(HLBlockOn); REG(HLUnderlineOn); REG(HLStrikeOn);
+    REG(HLColor0On); REG(HLColor1On); REG(HLColor2On);
+    REG(HLColor3On); REG(HLColor4On); REG(HLColor5On);
+    REG(NoteStickyOn); REG(NoteCircleOn);
+    REG(NoteColor0On); REG(NoteColor1On); REG(NoteColor2On);
+    REG(NoteColor3On); REG(NoteColor4On); REG(NoteColor5On);
+    REG(InkRoundOn); REG(InkSquareOn);
+    REG(InkFineOn); REG(InkMediumOn); REG(InkBoldOn);
+    REG(InkColor0On); REG(InkColor1On); REG(InkColor2On);
+    REG(InkColor3On); REG(InkColor4On); REG(InkColor5On);
     REG(SingleModeActive); REG(TwoModeActive); REG(ContinuousModeActive);
     REG(SingleBg); REG(SingleFg); REG(TwoBg); REG(TwoFg);
     REG(ContinuousBg); REG(ContinuousFg);
@@ -57,6 +79,7 @@ ReaderVm::ReaderVm()
     REG(SinglePageCommand); REG(TwoPageCommand); REG(ContinuousCommand);
     REG(CopyCommand); REG(HighlightCommand); REG(AddNoteCommand);
     REG(EditNoteCommand);
+    REG(NoteSaveCommand); REG(NoteCancelCommand);
     REG(DeleteAnnotationCommand); REG(ThemeCommand);
     REG(SelectToolCommand); REG(PanToolCommand); REG(HighlightToolCommand); REG(NoteToolCommand); REG(InkToolCommand);
     REG(SelectTocCommand); REG(SelectAnnotationsCommand);
@@ -80,6 +103,8 @@ ReaderVm::ReaderVm()
     BindCommand("Highlight", HighlightCommand, [this] { HighlightSelection(); });
     BindCommand("AddNote", AddNoteCommand, [this] { AddNote(); });
     BindCommand("EditNote", EditNoteCommand, [this] { EditNote(); });
+    BindCommand("NoteSave", NoteSaveCommand, [this] { NoteDialogResult.Set(1); });
+    BindCommand("NoteCancel", NoteCancelCommand, [this] { NoteDialogResult.Set(0); });
     BindCommand("DeleteAnnotation", DeleteAnnotationCommand, [this] { DeleteAnnotation(); });
     BindCommand("Theme", ThemeCommand, [this] { ToggleTheme(); });
     BindCommand("SelectTool", SelectToolCommand, [this] { SetTool(kToolSelect); });
@@ -114,6 +139,27 @@ ReaderVm::ReaderVm()
         if (v.flag) SyncTool(kToolNote);
         else if (Tool.Get() == kToolNote) SyncTool(kToolSelect);
     });
+    // ---- second toolbar row: radio groups update the current Book's styles ---
+    BindStyleGroup({&HLBlockOn, &HLUnderlineOn, &HLStrikeOn},
+                   [this](int i) { highlightShape_ = i; ApplyBookStyles(); });
+    BindStyleGroup({&HLColor0On, &HLColor1On, &HLColor2On,
+                    &HLColor3On, &HLColor4On, &HLColor5On},
+                   [this](int i) { highlightColor_ = kHighlightColors[i]; ApplyBookStyles(); });
+
+    BindStyleGroup({&NoteStickyOn, &NoteCircleOn},
+                   [this](int i) { noteShape_ = i; ApplyBookStyles(); });
+    BindStyleGroup({&NoteColor0On, &NoteColor1On, &NoteColor2On,
+                    &NoteColor3On, &NoteColor4On, &NoteColor5On},
+                   [this](int i) { noteColor_ = kNoteColors[i]; ApplyBookStyles(); });
+
+    BindStyleGroup({&InkRoundOn, &InkSquareOn},
+                   [this](int i) { inkTip_ = i; ApplyBookStyles(); });
+    BindStyleGroup({&InkFineOn, &InkMediumOn, &InkBoldOn},
+                   [this](int i) { inkWidth_ = i; ApplyBookStyles(); });
+    BindStyleGroup({&InkColor0On, &InkColor1On, &InkColor2On,
+                    &InkColor3On, &InkColor4On, &InkColor5On},
+                   [this](int i) { inkColor_ = kInkColors[i]; ApplyBookStyles(); });
+
     Watch(AnnotationChangedSeq, [this](const wui::Value& v) {
         // The DocumentView commits ink strokes itself; bump = new annotation.
         if (switching_ || static_cast<int>(v.num) <= 0) return;
@@ -218,6 +264,7 @@ void ReaderVm::ActivateTab(int index) {
     auto state = states_[index];
 
     Book.Set(std::static_pointer_cast<wui::RefObject>(state->book));
+    ApplyBookStyles();
     Outline.Set(std::static_pointer_cast<wui::RefObject>(state->outline));
     Annotations.Set(std::static_pointer_cast<wui::RefObject>(state->book->annotations->List()));
     ActivePath.Set(state->path);
@@ -362,14 +409,30 @@ void ReaderVm::ExpandBranch(const std::shared_ptr<OutlineNode>& node, bool expan
 }
 
 bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
-    auto pdf = std::make_shared<PdfDocument>();
-    if (!pdf->Open(path, error)) return false;
+    // Backends produce the same IDocument shape; only the file extension picks
+    // the parser. An unknown extension is tried as PDF for backward compatibility.
+    std::shared_ptr<IDocument> doc;
+    const std::wstring lower = [&] {
+        std::wstring s = path;
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+        return s;
+    }();
+    if (lower.size() > 5 && lower.substr(lower.size() - 5) == L".epub") {
+        auto epub = std::make_shared<EpubDocument>();
+        if (!epub->Open(path, error)) return false;
+        doc = epub;
+    } else {
+        auto pdf = std::make_shared<PdfDocument>();
+        if (!pdf->Open(path, error)) return false;
+        doc = pdf;
+    }
 
     auto store = std::make_shared<AnnotationStore>();
     store->SetSidecar(path + L".pentpdf.json");
     store->Load(); // a missing/corrupt sidecar means "no annotations", not "no book"
     auto book = std::make_shared<pent::Book>();
-    book->doc = pdf;
+    book->doc = doc;
     book->annotations = store;
 
     auto state = std::make_shared<DocState>();
@@ -383,7 +446,10 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     int resumePage = 1;
     double resumeZoom = 1.0;
     settings_.FindRecent(path, resumePage, resumeZoom);
-    resumePage = std::clamp(resumePage, 1, std::max(1, pdf->PageCount()));
+    resumePage = std::clamp(resumePage, 1, std::max(1, doc->PageCount()));
+    // Older builds stored the EPUB width fit (often ~50%) as the zoom; that value
+    // means "shrink the page" now, so a reflowable book starts at 100% instead.
+    if (doc->Reflowable()) resumeZoom = 1.0;
     resumeZoom = resumeZoom > 0 ? resumeZoom : 1.0;
     state->page = resumePage;
     state->zoom = resumeZoom;
@@ -396,9 +462,9 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
             state->outline->Add(node);
             for (const auto& child : node->Children()) addBranch(child);
         };
-    auto roots = pdf->Outline();
+    auto roots = doc->Outline();
     if (roots.empty()) {
-        for (int p = 1; p <= pdf->PageCount(); ++p) {
+        for (int p = 1; p <= doc->PageCount(); ++p) {
             state->outline->Add(std::make_shared<OutlineNode>(L"Page " + std::to_wstring(p), p));
         }
     } else {
@@ -496,6 +562,36 @@ void ReaderVm::SyncTool(int tool) {
 
 void ReaderVm::SetTool(int tool) { SyncTool(tool); }
 
+void ReaderVm::BindStyleGroup(std::initializer_list<StyleFlag*> flags,
+                              std::function<void(int)> apply) {
+    const std::vector<StyleFlag*> group(flags);
+    for (size_t i = 0; i < group.size(); ++i) {
+        Watch(*group[i], [this, group, i, apply](const wui::Value& v) {
+            // Only the option that became true changes the style. ToggleButton
+            // groups need the ViewModel to uncheck their siblings; RadioButton
+            // groups already do it, and setting false again is harmless.
+            if (styleBusy_ || !v.flag) return;
+            styleBusy_ = true;
+            for (size_t j = 0; j < group.size(); ++j)
+                if (j != i) group[j]->Set(false);
+            apply(static_cast<int>(i));
+            styleBusy_ = false;
+        });
+    }
+}
+
+void ReaderVm::ApplyBookStyles() {
+    auto book = CurrentBook();
+    if (!book) return;
+    book->highlightColor = highlightColor_;
+    book->highlightShape = highlightShape_;
+    book->noteColor = noteColor_;
+    book->noteShape = noteShape_;
+    book->inkColor = inkColor_;
+    book->inkWidth = inkWidth_;
+    book->inkTip = inkTip_;
+}
+
 void ReaderVm::SetViewMode(int mode) {
     const int m = std::clamp(mode, 0, 2);
     ViewMode.Set(m);
@@ -510,7 +606,10 @@ void ReaderVm::OpenDocument() {
     wui::FileDialogRequest request;
     request.title = L"Open a document";
     request.defaultExtension = L"pdf";
-    request.filters = {{L"PDF files", L"*.pdf"}, {L"All files", L"*.*"}};
+    request.filters = {{L"PDF / EPUB files", L"*.pdf;*.epub"},
+                       {L"PDF files", L"*.pdf"},
+                       {L"EPUB files", L"*.epub"},
+                       {L"All files", L"*.*"}};
     const auto result = dialogs_->ShowOpen(request);
     if (!result.accepted || result.paths.empty()) return;
     std::wstring error;
@@ -650,13 +749,15 @@ void ReaderVm::HighlightSelection() {
     auto book = CurrentBook();
     if (!book || !book->annotations || book->selection.Empty()) return;
     auto a = std::make_shared<Annotation>(AnnotationStore::NewId());
-    a->kind = AnnotationKind::Highlight;
-    a->format = L"pdf";
+    a->kind = highlightShape_ == 1 ? AnnotationKind::Underline
+            : highlightShape_ == 2 ? AnnotationKind::StrikeThrough
+                                   : AnnotationKind::Highlight;
+    a->format = book->doc ? book->doc->Format() : L"pdf";
     a->fileKey = ActivePath.Get();
     a->page = book->selection.page;
     a->quads = book->selection.quads;
     a->quote = book->selection.text;
-    a->color = 0xFFFFD54F;
+    a->color = highlightColor_;
     a->createdAt = Stamp();
     book->annotations->Add(a);
     book->selection.Clear();
@@ -716,13 +817,14 @@ void ReaderVm::OnNoteResult(const wui::Value& v) {
         } else if (book && book->annotations && !pendingNote_.Empty()) {
             auto a = std::make_shared<Annotation>(AnnotationStore::NewId());
             a->kind = AnnotationKind::Note;
-            a->format = L"pdf";
+            a->format = book->doc ? book->doc->Format() : L"pdf";
             a->fileKey = ActivePath.Get();
             a->page = pendingNote_.page;
             a->quads = pendingNote_.quads;
             a->quote = pendingNote_.text;
             a->note = NoteDialogText.Get();
-            a->color = 0xFF7EC8FF;
+            a->color = noteColor_;
+            a->markerShape = noteShape_;
             a->createdAt = Stamp();
             book->annotations->Add(a);
             book->selection.Clear();
@@ -777,7 +879,7 @@ void ReaderVm::OnAnnotationSelected(const wui::Value& v) {
     auto a = book->annotations->At(index);
     if (!a) return;
     if (a->page > 0) PageIndex.Set(a->page);
-    // Quads are in page points; ScrollOffset is in DIP, so scale by zoom or the
+    // Quads are in page units; ScrollOffset is in DIP, so scale by zoom or the
     // jump lands far off the annotation at any zoom other than 100%.
     if (!a->quads.empty()) {
         const double z = std::max(0.05, Zoom.Get());

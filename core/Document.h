@@ -6,6 +6,7 @@
 #include "Controls.h"
 #include "Mvvm.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,13 +19,39 @@ struct TextSpan {
     int index = -1;
     wui::Rect rect{};      // page coordinates, top-left origin, in PDF points
     std::wstring text;
+    // PDF spans are only a text layer (the bitmap already shows the glyphs).
+    // EPUB spans carry the paint instructions used by DocumentView::OnPaint.
+    float fontSize = 0;
+    int weight = 0;
+    uint32_t color = 0xFF23273D; // AARRGGBB
+    bool paint = false;
+    int box = -1; // EPUB: index of the note/sidebar frame this span sits in
+};
+
+// A picture that sits in a reflowable text flow. The bitmap is decoded once and
+// shared; `rect` is in page coordinates, like TextSpan::rect.
+struct PageImage {
+    wui::Rect rect{};
+    std::shared_ptr<const wui::Bitmap> bitmap;
+};
+
+// A filled/bordered container behind flow text: notes, sidebars, warnings.
+struct PageBox {
+    wui::Rect rect{};
+    uint32_t fill = 0;        // 0 = transparent
+    uint32_t border = 0;      // 0 = no border
+    float borderWidth = 0;
 };
 
 struct Page {
     wui::Bitmap bitmap;
     std::vector<TextSpan> spans;
+    std::vector<PageImage> images;
+    std::vector<wui::Rect> rules; // 1px table borders / separators
+    std::vector<PageBox> boxes;   // note/sidebar frames, painted under the text
     float w = 0;           // page width in points
     float h = 0;           // page height in points
+    bool flow = false;     // true when spans must be painted (EPUB), not bitmap
 };
 
 struct Selection {
@@ -47,6 +74,14 @@ struct SearchMark {
     int index = -1;        // index into Book::searchHits
     int page = 0;
     std::vector<wui::Rect> quads;
+};
+
+// A reading position inside a reflowable document: the character offset within
+// a chapter. Reflowable layouts are rebuilt whenever the viewport or the type
+// size changes, so page numbers alone cannot survive a resize; this anchor can.
+struct TextAnchor {
+    int chapter = -1; // reflow chapter index; < 0 means "no anchor"
+    int offset = 0;   // character offset inside that chapter's text
 };
 
 // Observable tree node for the left TOC. `Target` is the 1-based page/chapter.
@@ -80,6 +115,9 @@ public:
     wui::ObservableProperty<std::wstring> Title{"Title"};
     wui::ObservableProperty<bool> IsExpanded{"IsExpanded", false};
     int target = -1;
+    // Reflowable documents keep the chapter this entry points at, so `target`
+    // can be recomputed after every re-pagination instead of going stale.
+    int chapter = -1;
 
 private:
     std::vector<std::shared_ptr<OutlineNode>> children_;
@@ -91,6 +129,16 @@ public:
     virtual bool Open(const std::wstring& path, std::wstring& error) = 0;
     virtual void Close() = 0;
     virtual const std::wstring& Path() const = 0;
+    virtual std::wstring Format() const = 0; // "pdf" | "epub"
+    // True when "pages" are slices of a text flow laid out against the viewport
+    // (EPUB/MOBI) rather than fixed-size pages from the file (PDF). For a
+    // reflowable document the view's zoom is a type size, not a page scale.
+    virtual bool Reflowable() const { return false; }
+    // Used by the view before laying out a reflowable document: rebuild the flow
+    // for this content area (DIP) and type scale (1.0 = the reader's 100%).
+    virtual void SetViewport(float, float, float) {}
+    virtual TextAnchor AnchorAtPage(int) const { return {}; }
+    virtual int PageAtAnchor(const TextAnchor&) const { return -1; }
     virtual int PageCount() const = 0;
     virtual wui::Size PageSize(int page, float scale) const = 0;
     virtual std::vector<std::shared_ptr<OutlineNode>> Outline() const = 0;
@@ -113,6 +161,16 @@ public:
     std::vector<SearchHit> searchHits;
     std::vector<SearchMark> searchMarks;
     int activeSearchHit = -1;
+
+    // Active annotation styles, shared by the toolbar (ViewModel) and the view
+    // (live ink preview). Colours are 0xAARRGGBB.
+    uint32_t highlightColor = 0xFFFFD54F;
+    int highlightShape = 0; // 0 = marker block, 1 = underline, 2 = strike-through
+    uint32_t noteColor = 0xFF7EC8FF;
+    int noteShape = 0;      // 0 = sticky square, 1 = circle
+    uint32_t inkColor = 0xFF2563EB;
+    int inkWidth = 1;       // 0 = fine, 1 = medium, 2 = bold
+    int inkTip = 0;         // 0 = round, 1 = square
 };
 
 inline std::shared_ptr<Book> AsBook(const wui::RefPtr& ref) {

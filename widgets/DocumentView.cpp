@@ -96,14 +96,16 @@ void DocumentView::SetPage(int page) {
 void DocumentView::SetZoom(float zoom) {
     zoom = std::clamp(zoom, 0.25f, 4.0f);
     if (std::fabs(zoom - zoom_) < 0.001f) return;
-    pendingFitWidth_ = false; // manual zoom wins until the next book/mode/resize event
+    // Manual zoom wins until the next book/mode/resize event. A reflowable book
+    // has no width fit to cancel: it always fills the pane.
+    if (!IsFlowDoc()) pendingFitWidth_ = false;
     const float ratio = zoom / zoom_;
     zoom_ = zoom;
     writing_ = true;
     SetSlotValue(slotZoom_, wui::Value::Number(zoom), true);
     writing_ = false;
     wheelAccum_ = 0;
-    if (Mode() == 2) { // continuous: keep the reading position anchored while zooming
+    if (Mode() == 2) { // continuous: keep the reading position anchored
         scroll_ *= ratio;
         Layout();
     } else {
@@ -118,7 +120,10 @@ void DocumentView::ClampScroll() {
 }
 
 float DocumentView::MaxScroll() const {
-    return std::max(0.0f, contentH_ + 2 * kPad - bounds_.h);
+    // A reflow page is laid out to the pane and drawn without the shadow margin,
+    // so at 100% it fits exactly; zooming in makes the page taller and scrollable.
+    const float inset = IsFlowDoc() ? 0.0f : 2 * kPad;
+    return std::max(0.0f, contentH_ + inset - bounds_.h);
 }
 
 void DocumentView::PublishScroll() {
@@ -176,9 +181,15 @@ void DocumentView::Layout() {
     boxes_.clear();
     contentH_ = 0;
     auto book = CurrentBook();
-    if (!book || !book->doc || book->doc->PageCount() < 1) return;
+    if (!book || !book->doc) return;
+    SyncViewport(); // a reflowable book may change its page count here
     const int count = book->doc->PageCount();
-    const float zoom = Zoom();
+    if (count < 1) return;
+    const float zoom = ViewScale();
+    const bool flow = IsFlowDoc();
+    // Flow pages butt against each other in continuous mode so scrolling reads
+    // as one column; PDF pages keep the paper gap.
+    const float gap = flow ? 0.0f : kGap;
     auto add = [&](int page, float x, float y) {
         const wui::Size s = book->doc->PageSize(page, zoom);
         boxes_.push_back(PageBox{page, wui::Rect{x, y, s.w, s.h}});
@@ -191,9 +202,9 @@ void DocumentView::Layout() {
             const wui::Size s = book->doc->PageSize(p, zoom);
             const float x = bounds_.x + (bounds_.w - s.w) / 2.0f;
             add(p, x, y);
-            y += s.h + kGap;
+            y += s.h + gap;
         }
-        contentH_ = y > 0 ? y - kGap : 0;
+        contentH_ = y > 0 ? y - gap : 0;
     } else if (Mode() == 1) { // Two pages: PageIndex is the left page
         const int left = std::clamp(page_, 1, count);
         const int right = left + 1;
@@ -210,7 +221,10 @@ void DocumentView::Layout() {
         add(page_, bounds_.x + (bounds_.w - s.w) / 2.0f, 0);
         contentH_ = s.h;
     }
-    for (auto& box : boxes_) box.rect.y += bounds_.y + kPad - scroll_;
+    // Flow pages already carry their own margins, so they start at the pane's
+    // edge; PDF pages keep the small drop shadow margin.
+    const float topInset = flow ? 0.0f : kPad;
+    for (auto& box : boxes_) box.rect.y += bounds_.y + topInset - scroll_;
 }
 
 const DocumentView::PageBox* DocumentView::BoxFor(int page) const {
@@ -228,6 +242,40 @@ float DocumentView::FitWidthZoom() const {
     const float baseW = book->doc->PageSize(page, 1.0f).w;
     if (baseW <= 1.0f || bounds_.w <= 2 * kPad) return 0.0f;
     return std::clamp((bounds_.w - 2 * kPad) / baseW, 0.25f, 4.0f);
+}
+
+// A reflowable document (EPUB) lays its text out against the reading pane, but
+// its finished pages behave like PDF pages: zoom magnifies the page instead of
+// changing the type size, so page breaks and page numbers stay put.
+bool DocumentView::IsFlowDoc() const {
+    auto book = CurrentBook();
+    return book && book->doc && book->doc->Reflowable();
+}
+
+float DocumentView::ViewScale() const { return Zoom(); }
+
+void DocumentView::FlowViewport(float& w, float& h) const {
+    w = std::max(80.0f, bounds_.w);
+    h = std::max(80.0f, bounds_.h);
+    if (Mode() == 1) // a spread shows two columns, each with half the pane
+        w = std::max(80.0f, (bounds_.w - kGap) * 0.5f);
+}
+
+void DocumentView::SyncViewport() {
+    auto book = CurrentBook();
+    if (!book || !book->doc || !book->doc->Reflowable()) return;
+    if (bounds_.w < 2.0f || bounds_.h < 2.0f) return;
+    float w = 0, h = 0;
+    FlowViewport(w, h);
+    const int count = book->doc->PageCount();
+    const int page = std::clamp(page_, 1, std::max(1, count));
+    // Remember where we are in the text, reflow, then translate that anchor back
+    // into a page: page numbers alone would point at different text after a
+    // resize. Zoom is not part of the layout -- it magnifies the finished page.
+    const TextAnchor anchor = book->doc->AnchorAtPage(page);
+    book->doc->SetViewport(w, h, 1.0f);
+    const int mapped = book->doc->PageAtAnchor(anchor);
+    if (mapped > 0 && mapped != page_) PublishPage(mapped);
 }
 
 // Publishes a new zoom to the slot and keeps the reading position anchored: the
@@ -253,7 +301,11 @@ void DocumentView::Arrange(const wui::Rect& finalRect) {
     const bool firstLayout = bounds_.w <= 1.0f || bounds_.h <= 1.0f;
     const float oldWidth = bounds_.w;
     Widget::Arrange(finalRect);
-    if (Mode() == 2) {
+    if (IsFlowDoc()) {
+        // Calibre-style: the book re-lays itself out for the new pane while the
+        // type size the reader picked stays put. No width fit, no page scaling.
+        SyncViewport();
+    } else if (Mode() == 2) {
         // Continuous mode aligns the page width with the view -- at startup, on
         // maximize and on restore. Re-fit ONLY when the view width actually
         // changed: every zoom publish refreshes the toolbar page label, which
@@ -282,7 +334,7 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
     // Continuous-mode width fit can be armed before the ViewMode binding syncs
     // (first Arrange runs with the default mode) -- settle it on the first
     // frame, when the book, mode and view size are all known.
-    if (pendingFitWidth_ && Mode() == 2) {
+    if (pendingFitWidth_ && Mode() == 2 && !IsFlowDoc()) {
         pendingFitWidth_ = false;
         ApplyZoom(FitWidthZoom());
     }
@@ -291,17 +343,81 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                                       : wui::ResolveColor(wui::Color{0, 0, 0, 1, wui::Token::AppBackground}, palette));
     auto book = CurrentBook();
     Layout();
+    // Reflowable pages are already in DIP at the requested type size; PDF pages
+    // still need the zoom factor to map points to screen pixels.
+    const float scale = ViewScale();
     ctx.PushClip(bounds_);
+
+    auto paintInk = [&](const std::vector<wui::Point>& pts, const wui::Color& c,
+                        float width, int tip, const wui::Rect& origin) {
+        for (size_t p = 1; p < pts.size(); ++p) {
+            const wui::Point p0{origin.x + pts[p - 1].x * scale,
+                                origin.y + pts[p - 1].y * scale};
+            const wui::Point p1{origin.x + pts[p].x * scale,
+                                origin.y + pts[p].y * scale};
+            if (tip == 1) { // square nib: axis-aligned quad per segment
+                const float hw = width * 0.5f;
+                ctx.FillRect(wui::Rect{std::min(p0.x, p1.x) - hw,
+                                       std::min(p0.y, p1.y) - hw,
+                                       std::fabs(p1.x - p0.x) + width,
+                                       std::fabs(p1.y - p0.y) + width}, c);
+            } else {
+                ctx.DrawLine(p0, p1, c, width);
+            }
+        }
+    };
 
     for (const auto& box : boxes_) {
         const wui::Rect r = box.rect;
         if (r.Right() < bounds_.x || r.x > bounds_.Right() ||
             r.Bottom() < bounds_.y || r.y > bounds_.Bottom()) continue;
         if (!book || !book->doc) continue;
-        const wui::Size s = book->doc->PageSize(box.page, Zoom());
+        const wui::Size s = book->doc->PageSize(box.page, scale);
         const wui::Rect dest{r.x, r.y, s.w, s.h};
-        const auto page = book->doc->RenderPage(box.page, Zoom(), DeviceScale());
-        if (page && page->bitmap.Valid()) ctx.DrawBitmap(&page->bitmap, dest);
+        const auto page = book->doc->RenderPage(box.page, scale, DeviceScale());
+        if (page && page->flow) {
+            // EPUB: no PDFium bitmap — the flow layout paints its own text.
+            ctx.FillRect(dest, wui::Color{1.0f, 1.0f, 1.0f, 1.0f});
+            // Note/sidebar frames sit behind the text.
+            for (const auto& frame : page->boxes) {
+                const wui::Rect r{dest.x + frame.rect.x * scale,
+                                  dest.y + frame.rect.y * scale,
+                                  frame.rect.w * scale, frame.rect.h * scale};
+                if ((frame.fill >> 24) != 0) ctx.FillRect(r, ArgbToColor(frame.fill));
+                if (frame.borderWidth > 0 && (frame.border >> 24) != 0)
+                    ctx.StrokeRect(r, ArgbToColor(frame.border),
+                                   std::max(1.0f, frame.borderWidth * scale), 0.0f);
+            }
+            for (const auto& image : page->images) {
+                if (!image.bitmap || !image.bitmap->Valid()) continue;
+                ctx.DrawBitmap(image.bitmap.get(),
+                               wui::Rect{dest.x + image.rect.x * scale,
+                                         dest.y + image.rect.y * scale,
+                                         image.rect.w * scale, image.rect.h * scale});
+            }
+            for (const auto& rule : page->rules) {
+                ctx.FillRect(wui::Rect{dest.x + rule.x * scale, dest.y + rule.y * scale,
+                                       std::max(1.0f, rule.w * scale),
+                                       std::max(1.0f, rule.h * scale)},
+                             wui::Color{0.72f, 0.74f, 0.78f, 1.0f});
+            }
+            for (const auto& span : page->spans) {
+                if (!span.paint) continue;
+                // Draw into the rest of the line, not into the tightly measured
+                // span box: DWrite word-wraps at the rect edge, and a rounded
+                // measurement would push the last word onto a second line inside
+                // the box -- visibly overlapping the next line.
+                const float x = dest.x + span.rect.x * scale;
+                const float width = std::max(span.rect.w * scale + 1.0f, dest.Right() - x);
+                ctx.DrawText(span.text,
+                             wui::Rect{x, dest.y + span.rect.y * scale,
+                                       width, span.rect.h * scale},
+                             ArgbToColor(span.color), span.fontSize * scale, span.weight,
+                             wui::TextAlign::Left);
+            }
+        } else if (page && page->bitmap.Valid()) {
+            ctx.DrawBitmap(&page->bitmap, dest);
+        }
         ctx.StrokeRect(dest, wui::Color{0.35f, 0.35f, 0.38f, 1.0f}, 1.0f, 0.0f);
 
         if (!book->annotations) continue;
@@ -312,26 +428,26 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
             if (a->kind == AnnotationKind::Ink) {
                 // Freehand stroke: polyline in page points, drawn per segment so
                 // it scales with zoom and stays above the page bitmap.
-                const wui::Color c = ArgbToColor(a->color, 0.95f);
-                const float width = std::max(1.0f, a->strokeWidth * Zoom());
-                for (size_t p = 1; p < a->points.size(); ++p) {
-                    const wui::Point p0{dest.x + a->points[p - 1].x * Zoom(),
-                                        dest.y + a->points[p - 1].y * Zoom()};
-                    const wui::Point p1{dest.x + a->points[p].x * Zoom(),
-                                        dest.y + a->points[p].y * Zoom()};
-                    ctx.DrawLine(p0, p1, c, width);
-                }
+                paintInk(a->points, ArgbToColor(a->color, 0.95f),
+                         std::max(1.0f, a->strokeWidth * scale), a->inkTip, dest);
                 continue;
             }
             const wui::Color c = ArgbToColor(a->color, a->kind == pent::AnnotationKind::Highlight ? 0.35f : 0.75f);
             for (const auto& q : a->quads) {
-                wui::Rect qr{dest.x + q.x * Zoom(), dest.y + q.y * Zoom(),
-                             q.w * Zoom(), q.h * Zoom()};
-                if (a->kind == AnnotationKind::Underline) qr = wui::Rect{qr.x, qr.Bottom() - 2, qr.w, 2};
+                wui::Rect qr{dest.x + q.x * scale, dest.y + q.y * scale,
+                             q.w * scale, q.h * scale};
+                if (a->kind == AnnotationKind::Underline)
+                    qr = wui::Rect{qr.x, qr.Bottom() - 2, qr.w, 2};
+                else if (a->kind == AnnotationKind::StrikeThrough)
+                    qr = wui::Rect{qr.x, qr.y + qr.h * 0.5f - 1, qr.w, 2};
                 ctx.FillRect(qr, c);
             }
-            if (a->kind == AnnotationKind::Note && a->quads.empty()) {
-                ctx.FillRect(wui::Rect{dest.Right() - 14, dest.y + 8, 8, 8}, ArgbToColor(a->color));
+            if (a->kind == AnnotationKind::Note) {
+                const wui::Rect mark{dest.Right() - 16, dest.y + 8, 10, 10};
+                if (a->quads.empty() && a->markerShape == 1)
+                    ctx.FillEllipse(mark, ArgbToColor(a->color));
+                else if (a->quads.empty())
+                    ctx.FillRect(mark, ArgbToColor(a->color));
             }
         }
     }
@@ -344,23 +460,20 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
             const wui::Color c = active ? wui::Color{1.0f, 0.62f, 0.12f, 0.55f}
                                         : wui::Color{1.0f, 0.86f, 0.25f, 0.35f};
             for (const auto& q : mark.quads) {
-                ctx.FillRect(wui::Rect{box->rect.x + q.x * Zoom(), box->rect.y + q.y * Zoom(),
-                                       q.w * Zoom(), q.h * Zoom()}, c);
+                ctx.FillRect(wui::Rect{box->rect.x + q.x * scale, box->rect.y + q.y * scale,
+                                       q.w * scale, q.h * scale}, c);
             }
         }
     }
 
     if (inkActive_ && !inkPoints_.empty()) {
         if (const PageBox* box = BoxFor(inkPage_)) {
-            const wui::Color ink{0.145f, 0.388f, 0.922f, 0.95f};
-            const float width = std::max(1.0f, 2.0f * Zoom());
-            for (size_t p = 1; p < inkPoints_.size(); ++p) {
-                const wui::Point p0{box->rect.x + inkPoints_[p - 1].x * Zoom(),
-                                    box->rect.y + inkPoints_[p - 1].y * Zoom()};
-                const wui::Point p1{box->rect.x + inkPoints_[p].x * Zoom(),
-                                    box->rect.y + inkPoints_[p].y * Zoom()};
-                ctx.DrawLine(p0, p1, ink, width);
-            }
+            auto liveBook = CurrentBook();
+            const uint32_t argb = liveBook ? liveBook->inkColor : 0xFF2563EB;
+            const float width = std::max(1.0f,
+                (liveBook ? (liveBook->inkWidth == 0 ? 1.2f : liveBook->inkWidth == 2 ? 4.0f : 2.2f) : 2.2f) * scale);
+            paintInk(inkPoints_, ArgbToColor(argb, 0.95f), width,
+                     liveBook ? liveBook->inkTip : 0, box->rect);
         }
     }
 
@@ -369,8 +482,8 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         if (box) {
             const wui::Color sel = wui::ResolveColor(wui::Color{0, 0, 0, 0.32f, wui::Token::Selection}, palette);
             for (const auto& q : book->selection.quads) {
-                ctx.FillRect(wui::Rect{box->rect.x + q.x * Zoom(), box->rect.y + q.y * Zoom(),
-                                       q.w * Zoom(), q.h * Zoom()}, sel);
+                ctx.FillRect(wui::Rect{box->rect.x + q.x * scale, box->rect.y + q.y * scale,
+                                       q.w * scale, q.h * scale}, sel);
             }
         }
     }
@@ -393,7 +506,7 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
 }
 
 wui::Point DocumentView::ToPagePoint(const wui::Point& local, const PageBox& box) const {
-    const float z = Zoom();
+    const float z = ViewScale();
     return wui::Point{(local.x - box.rect.x) / z, (local.y - box.rect.y) / z};
 }
 
@@ -549,12 +662,13 @@ void DocumentView::CommitInk() {
     }
     auto a = std::make_shared<Annotation>(AnnotationStore::NewId());
     a->kind = AnnotationKind::Ink;
-    a->format = L"pdf";
+    a->format = book->doc ? book->doc->Format() : L"pdf";
     a->fileKey = book->doc ? book->doc->Path() : std::wstring();
     a->page = inkPage_;
     a->points = std::move(inkPoints_);
-    a->strokeWidth = 2.0f;
-    a->color = 0xFF2563EB;
+    a->strokeWidth = book->inkWidth == 0 ? 1.2f : book->inkWidth == 2 ? 4.0f : 2.2f;
+    a->inkTip = book->inkTip;
+    a->color = book->inkColor;
     const auto ticks = std::chrono::system_clock::now().time_since_epoch().count();
     a->createdAt = std::to_wstring(static_cast<unsigned long long>(ticks));
     book->annotations->Add(a);
@@ -649,7 +763,7 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
             Layout();
             const PageBox* box = BoxFor(page_);
             if (box) {
-                scroll_ += box->rect.y - bounds_.y - kPad;
+                scroll_ += box->rect.y - bounds_.y - (IsFlowDoc() ? 0.0f : kPad);
                 PublishScroll();
                 Layout();
             }
@@ -658,7 +772,7 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
     } else if (slot == slotZoom_) {
         const float nz = static_cast<float>(value.num) > 0.05f ? static_cast<float>(value.num) : 1.0f;
         if (std::fabs(nz - zoom_) >= 0.001f) {
-            if (Mode() == 2) { // keep the reading position anchored while zooming
+            if (Mode() == 2) { // keep the reading position anchored
                 scroll_ *= nz / zoom_;
                 zoom_ = nz;
                 Layout();
@@ -680,9 +794,12 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
         // Switching to continuous mode (or opening a document while already in
         // it) re-fits the page width to the view, so a zoom picked for paged
         // reading -- or a zoom remembered from a maximized session -- does not
-        // carry over oversized. Settled on the first paint after this.
-        if (slot == slotMode_ || slot == slotBook_) pendingFitWidth_ = true;
-        if (slot == slotMode_ && static_cast<int>(value.num) == 2) ApplyZoom(FitWidthZoom());
+        // carry over oversized. Settled on the first paint after this. A
+        // reflowable book needs none of it: it always fits the pane.
+        if (!IsFlowDoc()) {
+            if (slot == slotMode_ || slot == slotBook_) pendingFitWidth_ = true;
+            if (slot == slotMode_ && static_cast<int>(value.num) == 2) ApplyZoom(FitWidthZoom());
+        }
         if (slot == slotBook_ && AsBook(value.ref)) SetFocused(true);
         Invalidate(wui::AffectsMeasure | wui::AffectsRender);
     }

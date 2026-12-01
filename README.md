@@ -1,16 +1,20 @@
 # PentPDF
 
+**版本：1.0.0**
+
 基于 [Werfs](D:\Cplusplus\Werfs)（WAML + C++20 + MVVM 自绘框架）和 **PDFium 静态库**的单文件 PDF 阅读器，界面与交互参考 SumatraPDF。
 
 ## 功能
 
 - 上方菜单（File / View / Annotate）+ 工具栏；左侧目录树可隐藏/显示（`F9` 或 TOC 按钮）、展开/收缩、点击跳页。
 - 三种浏览模式：**单页 / 双页 / 上下连续滚动**；支持缩放、滚轮、翻页、pan。
-- PDF 文本选择与复制；**高亮**、**笔记**、注释列表（跳转/删除），注释保存在文档旁的 `<name>.pentpdf.json`。
-- 有未保存注释时，`File ▸ Close` / `Ctrl+W` 会弹出「保存 / 不保存 / 取消」确认。
+- PDF 文本选择与复制；**高亮**、**笔记**、**笔绘**、注释列表（跳转/删除），注释保存在文档旁的 `<name>.pentpdf.json`。笔记弹框可直接输入/编辑文本，支持回车换行。
+- 高亮 / 笔记 / 笔绘使用内置的笔形与颜色，新建注释时写入 sidecar，重启后仍按各注释自身颜色显示。
+- **EPUB 格式支持**：ZIP 解包、OPF spine / 导航、XHTML 重排分页（一页一屏，整页缩放不重排文字）、图片、简化 CSS 子集（颜色、字号、粗斜体、背景/边框盒子、浮动图片、`display:none` 隐藏元素、表格）、章节目录、全文搜索、选区、高亮 / 笔记 / 笔绘与 PDF 共用同一套模型。仍不支持 JS 与复杂 CSS 布局。
+- 有未保存注释时，`Ctrl+W` / 标签页关闭会弹出「保存 / 不保存 / 取消」确认。
 - Light / Dark 主题切换。
 
-EPUB / MOBI 尚未实现（按计划 P1/P2；PDF 主链路已完整可用）。
+MOBI 尚未实现（按计划 P2）；PDF / EPUB 主链路已完整可用。
 
 ## 构建
 
@@ -52,5 +56,6 @@ pwsh -File build.ps1 clean
 - Werfs 0.14.2.0（MIT）：本仓库复用了它的框架源码与共享宿主；并按需要暴露了通用的 `AddCommonWidgetProps()`。
 - PDFium（BSD-3-Clause）：静态库来自 `kernoeb/pdfium-static` `chromium/8136`，头文件来自 `bblanchon/pdfium-binaries` `chromium/8138`（API 兼容，selftest 已验证）。授权文本见 `third_party/pdfium/LICENSE`。
 - nlohmann-json（MIT）：仅头文件，来自 vcpkg `x64-windows-static`。
+- zlib（zlib License）：EPUB 的 DEFLATE 解压，静态链接 vcpkg `x64-windows-static`。
 
 详细实施计划、风险登记和验证记录见 `CODE_PLAN.md`。

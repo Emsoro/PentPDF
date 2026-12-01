@@ -7,12 +7,17 @@
 #include "Mvvm.h"
 #include "SettingsStore.h"
 
+#include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace pent {
+
+// Declares a radio-button state bound from the second toolbar row.
+#define PENT_STYLE_FLAG(name, initial) wui::ObservableProperty<bool> name{#name, initial}
 
 class RelayObserver final : public wui::IPropertyObserver {
 public:
@@ -116,6 +121,42 @@ public:
     wui::ObservableProperty<bool> HighlightToolActive{"HighlightToolActive", false};
     wui::ObservableProperty<bool> NoteToolActive{"NoteToolActive", false};
     wui::ObservableProperty<bool> InkToolActive{"InkToolActive", false};
+
+    // ---- second toolbar row: pen shapes and colours -----------------------
+    // Highlight: marker / underline / strike-through, six marker colours.
+    PENT_STYLE_FLAG(HLBlockOn, true);
+    PENT_STYLE_FLAG(HLUnderlineOn, false);
+    PENT_STYLE_FLAG(HLStrikeOn, false);
+    PENT_STYLE_FLAG(HLColor0On, true);
+    PENT_STYLE_FLAG(HLColor1On, false);
+    PENT_STYLE_FLAG(HLColor2On, false);
+    PENT_STYLE_FLAG(HLColor3On, false);
+    PENT_STYLE_FLAG(HLColor4On, false);
+    PENT_STYLE_FLAG(HLColor5On, false);
+
+    // Note: sticky square / circle marker, six colours.
+    PENT_STYLE_FLAG(NoteStickyOn, true);
+    PENT_STYLE_FLAG(NoteCircleOn, false);
+    PENT_STYLE_FLAG(NoteColor0On, false);
+    PENT_STYLE_FLAG(NoteColor1On, false);
+    PENT_STYLE_FLAG(NoteColor2On, false);
+    PENT_STYLE_FLAG(NoteColor3On, true);
+    PENT_STYLE_FLAG(NoteColor4On, false);
+    PENT_STYLE_FLAG(NoteColor5On, false);
+
+    // Ink: round / square nib, three widths, six colours.
+    PENT_STYLE_FLAG(InkRoundOn, true);
+    PENT_STYLE_FLAG(InkSquareOn, false);
+    PENT_STYLE_FLAG(InkFineOn, false);
+    PENT_STYLE_FLAG(InkMediumOn, true);
+    PENT_STYLE_FLAG(InkBoldOn, false);
+    PENT_STYLE_FLAG(InkColor0On, false);
+    PENT_STYLE_FLAG(InkColor1On, false);
+    PENT_STYLE_FLAG(InkColor2On, true);
+    PENT_STYLE_FLAG(InkColor3On, false);
+    PENT_STYLE_FLAG(InkColor4On, false);
+    PENT_STYLE_FLAG(InkColor5On, false);
+
     wui::ObservableProperty<bool> SingleModeActive{"SingleModeActive", true};
     wui::ObservableProperty<bool> TwoModeActive{"TwoModeActive", false};
     wui::ObservableProperty<bool> ContinuousModeActive{"ContinuousModeActive", false};
@@ -147,6 +188,8 @@ public:
     wui::ObservableProperty<wui::RefPtr> HighlightCommand{"HighlightCommand"};
     wui::ObservableProperty<wui::RefPtr> AddNoteCommand{"AddNoteCommand"};
     wui::ObservableProperty<wui::RefPtr> EditNoteCommand{"EditNoteCommand"};
+    wui::ObservableProperty<wui::RefPtr> NoteSaveCommand{"NoteSaveCommand"};
+    wui::ObservableProperty<wui::RefPtr> NoteCancelCommand{"NoteCancelCommand"};
     wui::ObservableProperty<wui::RefPtr> DeleteAnnotationCommand{"DeleteAnnotationCommand"};
     wui::ObservableProperty<wui::RefPtr> ThemeCommand{"ThemeCommand"};
     wui::ObservableProperty<wui::RefPtr> SelectToolCommand{"SelectToolCommand"};
@@ -188,6 +231,10 @@ private:
     std::shared_ptr<pent::Book> CurrentBook() const;
     void RefreshStatus();
     void SyncTool(int tool);
+    void ApplyBookStyles();
+    using StyleFlag = wui::ObservableProperty<bool>;
+    void BindStyleGroup(std::initializer_list<StyleFlag*> flags,
+                        std::function<void(int)> apply);
 
     void OnTocSelected(const wui::Value& v);
     void OnSelectionChanged(const wui::Value& v);
@@ -217,6 +264,19 @@ private:
     pent::Selection pendingNote_;
     int editingNoteIndex_ = -1; // >= 0 while the note dialog edits an existing annotation
     bool busy_ = false;
+    bool styleBusy_ = false;
+
+    // Active pen styles. Kept as plain values so no extra ValueCodec is needed;
+    // ApplyBookStyles() pushes them into every newly activated Book.
+    uint32_t highlightColor_ = 0xFFFFD54F;
+    int highlightShape_ = 0; // 0 block, 1 underline, 2 strike-through
+    uint32_t noteColor_ = 0xFF7EC8FF;
+    int noteShape_ = 0;      // 0 sticky square, 1 circle
+    uint32_t inkColor_ = 0xFF2563EB;
+    int inkWidth_ = 1;       // 0 fine, 1 medium, 2 bold
+    int inkTip_ = 0;         // 0 round, 1 square
 };
+
+#undef PENT_STYLE_FLAG
 
 } // namespace pent

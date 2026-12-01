@@ -94,6 +94,8 @@ bool AnnotationStore::Load() {
                 for (const auto& p : j["points"]) a->points.push_back(PointFromJson(p));
             }
             a->strokeWidth = j.value("strokeWidth", 2.0f);
+            a->markerShape = j.value("markerShape", 0);
+            a->inkTip = j.value("inkTip", 0);
             a->Title.Set(a->quote);
             a->NoteText.Set(a->note);
             a->RefreshPresentation();
@@ -124,6 +126,8 @@ bool AnnotationStore::Save() {
             {"quads", quads},
             {"points", points},
             {"strokeWidth", a->strokeWidth},
+            {"markerShape", a->markerShape},
+            {"inkTip", a->inkTip},
             {"quote", wui::WideToUtf8(a->quote)},
             {"note", wui::WideToUtf8(a->note)},
             {"color", a->color},

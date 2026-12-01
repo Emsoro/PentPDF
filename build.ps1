@@ -183,14 +183,17 @@ $Includes = @(
     (Join-Path $ProjectDir 'app\resources'),
     (Join-Path $ProjectDir 'core'),
     (Join-Path $ProjectDir 'widgets'),
-    (Join-Path $ProjectDir 'backends\pdf')
-) | ForEach-Object { "/I$_" }
+    (Join-Path $ProjectDir 'backends\pdf'),
+    (Join-Path $ProjectDir 'backends\epub'),
+    $VcpkgInclude
+) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path -LiteralPath $_) } |
+   ForEach-Object { "/I$_" }
 
 $Defs = @(
     '/DNOMINMAX', '/DWIN32_LEAN_AND_MEAN', '/DUNICODE', '/D_UNICODE',
     '/DLUNASVG_BUILD', '/DLUNASVG_BUILD_STATIC', '/DLUNASVG_DISABLE_LOAD_SYSTEM_FONTS',
     '/DPLUTOVG_BUILD', '/DPLUTOVG_BUILD_STATIC', '/DPLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD',
-    '/DWUI_VERSION_MAJOR=0', '/DWUI_VERSION_MINOR=1',
+    '/DWUI_VERSION_MAJOR=1', '/DWUI_VERSION_MINOR=0',
     '/DWUI_VERSION_PATCH=0', '/DWUI_VERSION_BUILD=0', '/DFPDF_STATIC'
 )
 
@@ -225,7 +228,7 @@ $SvgCpp = Get-ChildItem -LiteralPath (Join-Path $Luna 'source') -Filter '*.cpp' 
 $SvgC = Get-ChildItem -LiteralPath (Join-Path $Luna 'plutovg\source') -Filter '*.c' -File | ForEach-Object { $_.FullName }
 
 $AppSources = @()
-foreach ($dir in @('app', 'core', 'widgets', 'backends\pdf')) {
+foreach ($dir in @('app', 'core', 'widgets', 'backends\pdf', 'backends\epub')) {
     $full = Join-Path $ProjectDir $dir
     if (Test-Path -LiteralPath $full) {
         $AppSources += Get-ChildItem -LiteralPath $full -Filter '*.cpp' -File | ForEach-Object { $_.FullName }
@@ -258,7 +261,7 @@ foreach ($src in @($FrameworkSources) + @($SvgCpp) + @($SvgC) + @($AppSources)) 
 $ResDir = Join-Path $ProjectDir 'app\resources'
 $ResObj = Join-Path $ObjDir 'pent.res'
 $VersionArgs = @(
-    '/dWUI_VERSION_MAJOR=0', '/dWUI_VERSION_MINOR=1',
+    '/dWUI_VERSION_MAJOR=1', '/dWUI_VERSION_MINOR=0',
     '/dWUI_VERSION_PATCH=0', '/dWUI_VERSION_BUILD=0'
 )
 Invoke-Tool 'rc' (@('/nologo', "/fo$ResObj") + $VersionArgs + @(Join-Path $ResDir 'app.rc'))
@@ -268,8 +271,10 @@ Invoke-Tool 'rc' (@('/nologo', "/fo$ResObj") + $VersionArgs + @(Join-Path $ResDi
 # ---------------------------------------------------------------------------
 $Exe = Join-Path $OutDir 'PentPDF.exe'
 $Manifest = Join-Path $ResDir 'app.manifest'
+$ZLib = Join-Path $VcpkgStatic 'lib\zlib.lib'
+if (-not (Test-Path -LiteralPath $ZLib)) { $ZLib = 'zlib.lib' }
 $Libs = @(
-    $PdfLib, 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'ole32.lib',
+    $PdfLib, $ZLib, 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'ole32.lib',
     'shell32.lib', 'comctl32.lib', 'user32.lib', 'gdi32.lib',
     'version.lib', 'advapi32.lib', 'uuid.lib'
 )

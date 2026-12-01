@@ -6,10 +6,10 @@
 #define IDI_APP             303
 
 #ifndef WUI_VERSION_MAJOR
-#define WUI_VERSION_MAJOR 0
+#define WUI_VERSION_MAJOR 1
 #endif
 #ifndef WUI_VERSION_MINOR
-#define WUI_VERSION_MINOR 1
+#define WUI_VERSION_MINOR 0
 #endif
 #ifndef WUI_VERSION_PATCH
 #define WUI_VERSION_PATCH 0

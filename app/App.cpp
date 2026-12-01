@@ -74,18 +74,18 @@ const wui::ThemePalette g_darkPalette = DesignPalette(true);
 
 // In --selftest mode, exercising PDFium matters as much as compiling the markup.
 // Look for a fixture next to the exe, one level up, or in the source tree.
-std::wstring FindFixture() {
+std::wstring FindFixture(const wchar_t* name) {
     wchar_t exe[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     std::wstring dir(exe);
     const size_t slash = dir.find_last_of(L"\\/");
     if (slash != std::wstring::npos) dir.resize(slash);
-    const wchar_t* candidates[] = {
-        L"tests\\fixtures\\sample.pdf",
-        L"..\\tests\\fixtures\\sample.pdf",
-        L"..\\..\\tests\\fixtures\\sample.pdf",
+    const std::wstring rels[] = {
+        std::wstring(L"tests\\fixtures\\") + name,
+        std::wstring(L"..\\tests\\fixtures\\") + name,
+        std::wstring(L"..\\..\\tests\\fixtures\\") + name,
     };
-    for (const wchar_t* rel : candidates) {
+    for (const auto& rel : rels) {
         const std::wstring path = dir + L"\\" + rel;
         if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return path;
     }
@@ -123,7 +123,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 if (arg.rfind(kPrefix, 0) != 0) continue;
                 std::wstring error;
                 const std::wstring path = arg.substr(6);
-                if (g_vm->LoadPath(path, error)) g_fixtureNote = L"opened: " + path;
+                if (g_vm->LoadPath(path, error)) {
+                    g_fixtureNote = L"opened: " + path;
+                }
                 break;
             }
             LocalFree(argv);
@@ -131,7 +133,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
 
     if (HasSwitch(L"--selftest")) {
-        std::wstring fixture = FindFixture();
+        std::wstring fixture = FindFixture(L"sample.pdf");
         if (!fixture.empty()) {
             std::wstring error;
             if (!g_vm->LoadPath(fixture, error)) {
@@ -216,6 +218,63 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                         const bool modeOk = check.viewMode == 2;
                         g_fixtureNote += L", settings=" + std::to_wstring(recentOk && modeOk);
                     }
+
+                    // EPUB backend: open the fixture, render its first flow page,
+                    // extract text and check the chapter outline.
+                    const std::wstring epub = FindFixture(L"sample.epub");
+                    if (!epub.empty()) {
+                        std::wstring epubError;
+                        if (g_vm->LoadPath(epub, epubError)) {
+                            auto epubBook = pent::AsBook(g_vm->Book.Get());
+                            if (epubBook && epubBook->doc) {
+                                const auto epubPage = epubBook->doc->RenderPage(1, 1.0f, 1.0f);
+                                const std::wstring epubText = epubBook->doc->TextForRange(1, 0, 8);
+                                g_fixtureNote += L", epub='" + epubBook->doc->Format() +
+                                                 L"' pages=" + std::to_wstring(epubBook->doc->PageCount()) +
+                                                 L", spans=" + std::to_wstring(epubPage ? epubPage->spans.size() : 0) +
+                                                 L", flow=" + std::to_wstring(epubPage && epubPage->flow) +
+                                                 L", text='" + epubText + L"'";
+                                auto outline = std::dynamic_pointer_cast<wui::ObservableList<pent::OutlineNode>>(
+                                    g_vm->Outline.Get());
+                                g_fixtureNote += L", toc=" + std::to_wstring(outline ? outline->Count() : 0);
+                                if (outline) {
+                                    for (size_t i = 0; i < outline->Count(); ++i) {
+                                        auto node = outline->At(i);
+                                        if (node) g_fixtureNote += L" [target=" +
+                                            std::to_wstring(node->target) + L"]";
+                                    }
+                                }
+                            }
+                        } else {
+                            g_fixtureNote += L", epub failed: " + epubError;
+                        }
+                    }
+
+                    // Second-toolbar-row styles must reach newly created annotations.
+                    g_vm->TabSelectedIndex.Set(0);
+                    auto styleBook = pent::AsBook(g_vm->Book.Get());
+                    if (styleBook && styleBook->annotations) {
+                        g_vm->HLColor1On.Set(true);
+                        g_vm->HLUnderlineOn.Set(true);
+                        select();
+                        g_vm->HighlightSelection();
+                        auto styled = styleBook->annotations->At(styleBook->annotations->Count() - 1);
+                        const bool highlightStyleOk = styled &&
+                            styled->color == 0xFF9FD900 &&
+                            styled->kind == pent::AnnotationKind::Underline;
+
+                        g_vm->NoteCircleOn.Set(true);
+                        g_vm->NoteColor0On.Set(true);
+                        select();
+                        g_vm->AddNote();
+                        g_vm->NoteDialogText.Set(L"styled note");
+                        g_vm->NoteDialogResult.Set(1);
+                        auto styledNote = styleBook->annotations->At(styleBook->annotations->Count() - 1);
+                        const bool noteStyleOk = styledNote &&
+                            styledNote->color == 0xFFFFD54F && styledNote->markerShape == 1;
+                        g_fixtureNote += L", styles=" +
+                            std::to_wstring(highlightStyleOk && noteStyleOk);
+                    }
                 } else {
                     g_fixtureNote = L"pdf fixture loaded but no book";
                 }
@@ -230,6 +289,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     options.resourceId = IDR_WAML_PENT;
     options.relativePath = "app\\Reader.waml";
     options.title = L"PentPDF";
+    options.iconResourceId = IDI_APP;
     options.widthDip = 1440.0f;
     options.heightDip = 900.0f;
     options.themeProperty = L"IsDark";
@@ -251,10 +311,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         {L"F9", g_vm->ToggleTocCommand.Get()},
     };
 
-    // Drag a PDF from Explorer onto the window to open it.
-    options.onFilesDropped = [](const std::vector<std::wstring>& paths) {
+    // Drag a PDF/EPUB from Explorer onto the window to open it. Compare the full
+    // suffix including the dot: ".pdf" is four characters, ".epub" five, so
+    // slicing a fixed five characters silently rejected every PDF drop.
+    auto isDocumentPath = [](const std::wstring& path) {
+        auto endsWith = [&](const wchar_t* suffix) {
+            const size_t n = wcslen(suffix);
+            return path.size() >= n && _wcsicmp(path.c_str() + path.size() - n, suffix) == 0;
+        };
+        return endsWith(L".pdf") || endsWith(L".epub");
+    };
+    options.onFilesDropped = [isDocumentPath](const std::vector<std::wstring>& paths) {
         for (const auto& path : paths) {
-            if (path.size() < 4 || _wcsicmp(path.c_str() + path.size() - 4, L".pdf") != 0) continue;
+            if (!isDocumentPath(path)) continue;
             std::wstring error;
             if (!g_vm->LoadPath(path, error)) g_vm->StatusText.Set(L"Cannot open: " + error);
         }
@@ -262,8 +331,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     // Drag a PDF onto the exe icon: the path arrives as a bare argument, which
     // SampleHost would otherwise mistake for a WAML markup file.
-    options.onLaunchFile = [](const std::wstring& path) {
-        if (path.size() < 4 || _wcsicmp(path.c_str() + path.size() - 4, L".pdf") != 0) return false;
+    options.onLaunchFile = [isDocumentPath](const std::wstring& path) {
+        if (!isDocumentPath(path)) return false;
         std::wstring error;
         if (!g_vm->LoadPath(path, error)) {
             MessageBoxW(nullptr, (L"Cannot open: " + error).c_str(), L"PentPDF", MB_ICONERROR);

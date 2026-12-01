@@ -42,6 +42,15 @@ private:
     void SetPage(int page);
     void SetZoom(float zoom);
     float FitWidthZoom() const;
+    bool IsFlowDoc() const;
+    // Page-space to screen-space factor. A reflowable document already lays out
+    // in DIP at the requested type size, so its pages are never scaled.
+    float ViewScale() const;
+    // Content area a reflowable document should lay out against (DIP).
+    void FlowViewport(float& w, float& h) const;
+    // Re-runs the flow layout when the viewport or type scale changed and keeps
+    // the current reading position through the new pagination.
+    void SyncViewport();
     void ApplyZoom(float zoom);
     void ScrollBy(float delta);
     void UpdatePageFromScroll();
