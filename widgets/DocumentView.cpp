@@ -224,7 +224,25 @@ wui::Size DocumentView::Measure(const wui::Size& available) {
 }
 
 void DocumentView::Arrange(const wui::Rect& finalRect) {
+    // Single/two-page modes: keep the page's fill fraction constant while the
+    // window changes size, so maximizing scales the page up to use the screen
+    // and restoring shrinks it back. Continuous mode is left alone -- its
+    // anchored reading position is worth more than auto-scaling there.
+    const bool hadSize = bounds_.w > 1.0f && bounds_.h > 1.0f;
+    const float oldWidth = bounds_.w;
     Widget::Arrange(finalRect);
+    if (hadSize && Mode() != 2 && std::fabs(finalRect.w - oldWidth) > 0.5f) {
+        const float ratio = finalRect.w / oldWidth;
+        const float nz = std::clamp(Zoom() * ratio, 0.25f, 4.0f);
+        if (std::fabs(nz - Zoom()) >= 0.001f) {
+            scroll_ *= nz / Zoom(); // keep the same reading position inside the page
+            zoom_ = nz;
+            wheelAccum_ = 0;
+            writing_ = true;
+            SetSlotValue(slotZoom_, wui::Value::Number(zoom_), true);
+            writing_ = false;
+        }
+    }
     Layout();
     ClampScroll();
     Layout(); // recompute box y with the clamped offset

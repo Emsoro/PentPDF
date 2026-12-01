@@ -5,6 +5,7 @@
 #include "Document.h"
 #include "FileDialog.h"
 #include "Mvvm.h"
+#include "SettingsStore.h"
 
 #include <functional>
 #include <memory>
@@ -200,8 +201,10 @@ private:
     void ActivateTab(int index);
     void RemoveTab(int index);
     void UpdateActiveTabModel();
+    void SaveReadingPosition();
 
     wui::IFileDialogService* dialogs_ = nullptr;
+    SettingsStore settings_;
     std::shared_ptr<wui::ObservableList<OutlineNode>> outline_;
     std::shared_ptr<wui::ObservableList<wui::TabEntryModel>> documents_;
     std::vector<std::shared_ptr<DocState>> states_;

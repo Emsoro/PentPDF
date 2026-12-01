@@ -146,15 +146,20 @@
                       HorizontalAlignment="Center" VerticalAlignment="Center">
             <TextBox Text="{Binding SearchText, Mode=TwoWay}" Width="220" Height="26"
                      FontSize="11" Padding="8,6,8,6" BorderThickness="1"
+                     EnterCommand="{Binding SearchNextCommand}"
                      PlaceholderText="搜索文档…" VerticalAlignment="Center"/>
             <TextBlock Text="{Binding SearchCountText}" Height="26" FontSize="10"
                        FontWeight="Bold" Foreground="TextSecondary" Padding="0,0,0,2"
                        MinWidth="56" TextAlignment="Center" VerticalAlignment="Center"/>
-            <Button Content="‹" Width="24" Height="24" CornerRadius="6" FontSize="12"
-                    Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+            <Button Content="‹" Width="24" Height="24" CornerRadius="6" FontSize="14"
+                    Padding="0"
+                    Background="ControlFill" Foreground="TextPrimary"
+                    BorderBrush="CardBorder" BorderThickness="1"
                     Command="{Binding SearchPrevCommand}"/>
-            <Button Content="›" Width="24" Height="24" CornerRadius="6" FontSize="12"
-                    Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+            <Button Content="›" Width="24" Height="24" CornerRadius="6" FontSize="14"
+                    Padding="0"
+                    Background="ControlFill" Foreground="TextPrimary"
+                    BorderBrush="CardBorder" BorderThickness="1"
                     Command="{Binding SearchNextCommand}"/>
           </StackPanel>
 

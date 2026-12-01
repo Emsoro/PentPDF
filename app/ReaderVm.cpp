@@ -123,12 +123,19 @@ ReaderVm::ReaderVm()
     Watch(PageIndex, [this](const wui::Value&) {
         if (!switching_) {
             PageNumberText.Set(CurrentBook() ? std::to_wstring(PageIndex.Get()) : L"0");
+            SaveReadingPosition();
         }
         RefreshStatus();
     });
     Watch(Zoom, [this](const wui::Value&) { RefreshStatus(); });
     Watch(TabSelectedIndex, [this](const wui::Value& v) { OnTabSelectedIndex(v); });
     Watch(PageNumberText, [this](const wui::Value& v) { OnPageNumberText(v); });
+
+    // Restore persisted user settings: browse mode and theme survive restarts.
+    // LoadPath resumes each document's own page from the recents list.
+    settings_.Load();
+    IsDark.Set(settings_.isDark);
+    SetViewMode(std::clamp(settings_.viewMode, 0, 2));
 
     documents_ = std::make_shared<wui::ObservableList<wui::TabEntryModel>>();
     Documents.Set(std::static_pointer_cast<wui::RefObject>(documents_));
@@ -181,6 +188,16 @@ void ReaderVm::UpdateActiveTabModel() {
     if (!tab) return;
     tab->SetTitle(states_[activeTab_]->title);
     tab->SetDirty(states_[activeTab_]->dirty);
+}
+
+// Persists the active document's reading position into the recents list. Cheap
+// enough to call on every page change: the file is a few hundred bytes.
+void ReaderVm::SaveReadingPosition() {
+    if (activeTab_ < 0 || activeTab_ >= static_cast<int>(states_.size())) return;
+    auto book = CurrentBook();
+    if (!book || !book->doc) return;
+    settings_.TouchRecent(states_[activeTab_]->path, PageIndex.Get(), Zoom.Get());
+    settings_.Save();
 }
 
 void ReaderVm::SaveActiveToState() {
@@ -360,9 +377,17 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     state->outline = std::make_shared<wui::ObservableList<OutlineNode>>();
     state->path = path;
     state->title = FileName(path);
-    state->page = 1;
-    state->zoom = 1.0;
-    state->viewMode = 0;
+    // Resume this document's last reading position and zoom; a document never
+    // opened before starts at page 1. The browse mode is the user's current
+    // one -- a remembered global preference, not per-document.
+    int resumePage = 1;
+    double resumeZoom = 1.0;
+    settings_.FindRecent(path, resumePage, resumeZoom);
+    resumePage = std::clamp(resumePage, 1, std::max(1, pdf->PageCount()));
+    resumeZoom = resumeZoom > 0 ? resumeZoom : 1.0;
+    state->page = resumePage;
+    state->zoom = resumeZoom;
+    state->viewMode = ViewMode.Get();
     state->dirty = false;
 
     std::function<void(const std::shared_ptr<OutlineNode>&)> addBranch =
@@ -389,6 +414,10 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     documents_->Add(tab);
 
     ActivateTab(static_cast<int>(states_.size()) - 1);
+    // Record the document in the recents list right away: it was opened, even
+    // if the user never turns a page.
+    settings_.TouchRecent(path, resumePage, resumeZoom);
+    settings_.Save();
     return true;
 }
 
@@ -472,6 +501,8 @@ void ReaderVm::SetViewMode(int mode) {
     ViewMode.Set(m);
     ModeHint.Set(m == 0 ? L"单页" : m == 1 ? L"双页" : L"连续滚动");
     RefreshStatus();
+    settings_.viewMode = m;
+    settings_.Save();
 }
 
 void ReaderVm::OpenDocument() {
@@ -602,7 +633,11 @@ void ReaderVm::CollapseAll() {
     for (size_t i = 0; i < outline_->Count(); ++i) ExpandBranch(outline_->At(i), false);
 }
 
-void ReaderVm::ToggleTheme() { IsDark.Set(!IsDark.Get()); }
+void ReaderVm::ToggleTheme() {
+    IsDark.Set(!IsDark.Get());
+    settings_.isDark = IsDark.Get();
+    settings_.Save();
+}
 
 void ReaderVm::CopySelection() {
     auto book = CurrentBook();

@@ -140,7 +140,19 @@ std::vector<TextSpan> PdfDocument::SpansForPage(int page, float scale) {
     if (!doc_ || page < 1 || page > PageCount()) return spans;
     FPDF_PAGE p = FPDF_LoadPage(doc_, page - 1);
     if (!p) return spans;
-    const float pageH = FPDF_GetPageHeightF(p);
+    // Char boxes come back in raw PDF user space (relative to the media box origin),
+    // while the renderer shows the crop box region. Documents whose crop box origin is
+    // not (0,0) would paint highlights shifted up-right by exactly that origin, so
+    // subtract it: x' = left - bbox.left, y' = bbox.top - top.
+    FS_RECTF bbox{0, 0, 0, 0};
+    float pageH = FPDF_GetPageHeightF(p);
+    float originX = 0;
+    float topY = pageH;
+    if (FPDF_GetPageBoundingBox(p, &bbox) && bbox.right > bbox.left && bbox.top > bbox.bottom) {
+        originX = bbox.left;
+        topY = bbox.top;
+        pageH = bbox.top - bbox.bottom;
+    }
     FPDF_TEXTPAGE text = FPDFText_LoadPage(p);
     if (text) {
         const int count = FPDFText_CountChars(text);
@@ -158,8 +170,8 @@ std::vector<TextSpan> PdfDocument::SpansForPage(int page, float scale) {
             if (!FPDFText_GetCharBox(text, i, &left, &right, &bottom, &top)) continue;
             TextSpan span;
             span.index = i;
-            span.rect = wui::Rect{static_cast<float>(left) * scale,
-                                  static_cast<float>(pageH - top) * scale,
+            span.rect = wui::Rect{(static_cast<float>(left) - originX) * scale,
+                                  (topY - static_cast<float>(top)) * scale,
                                   static_cast<float>(right - left) * scale,
                                   static_cast<float>(top - bottom) * scale};
             if (static_cast<size_t>(i) < all.size()) span.text.assign(1, all[static_cast<size_t>(i)]);

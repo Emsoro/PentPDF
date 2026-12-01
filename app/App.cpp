@@ -98,6 +98,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     pent::RegisterReaderTypes(); // must precede RunSample: it compiles the markup
     pent::InitPdfium();
 
+    // Redirect the settings store before the VM reads it: the selftest must not
+    // pollute the user's real reading history in %USERPROFILE%\.pentpdf.
+    if (HasSwitch(L"--selftest")) {
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        pent::SettingsStore::SetDirectory(std::wstring(tmpDir) + L"pentpdf_selftest_settings");
+    }
+
     g_vm = std::make_shared<pent::ReaderVm>();
     g_dialogs.reset(wui::CreateWin32FileDialogService());
     wui::SetFileDialogService(g_dialogs.get());
@@ -193,6 +201,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                              secondBook && secondBook != book && restored == book;
                     g_fixtureNote += L", tabs=" + std::to_wstring(tabCount) +
                                      L", tabSwitch=" + std::to_wstring(tabSwitchOk);
+
+                    // Settings persistence: page flips and the browse mode must land
+                    // in the redirected settings store, and a fresh load must see them.
+                    g_vm->SetViewMode(2);
+                    const int resumePage = std::min(2, book->doc->PageCount());
+                    g_vm->PageIndex.Set(resumePage);
+                    {
+                        pent::SettingsStore check;
+                        check.Load();
+                        const bool recentOk = !check.recents.empty() &&
+                                              check.recents.front().path == fixture &&
+                                              check.recents.front().page == resumePage;
+                        const bool modeOk = check.viewMode == 2;
+                        g_fixtureNote += L", settings=" + std::to_wstring(recentOk && modeOk);
+                    }
                 } else {
                     g_fixtureNote = L"pdf fixture loaded but no book";
                 }
