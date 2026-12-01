@@ -24,12 +24,18 @@ void RegisterReaderTypes() {
             wui::AffectsRender, wui::BindingMode::TwoWay);
     t->EnumProp("ViewMode", {"Single", "TwoPage", "Continuous"}, 0,
                 wui::AffectsMeasure | wui::AffectsRender);
-    t->EnumProp("Tool", {"Select", "Pan", "Highlight", "Note"}, 0, wui::AffectsRender);
+    t->EnumProp("Tool", {"Select", "Pan", "Highlight", "Note", "Ink"}, 0, wui::AffectsRender);
     // Event-like properties: TwoWay + a monotonically increasing seq so the same
     // text selected twice still fires (Werfs CODE_PLAN.md §7.16).
     t->Prop("SelectionText", wui::VType::Text, wui::Value::Text(L""),
             0, wui::BindingMode::TwoWay);
     t->Prop("SelectionSeq", wui::VType::Number, wui::Value::Number(0),
+            0, wui::BindingMode::TwoWay);
+    t->Prop("SearchSeq", wui::VType::Number, wui::Value::Number(0),
+            wui::AffectsRender, wui::BindingMode::TwoWay);
+    // The view commits annotations itself (ink strokes); a seq bump tells the
+    // ViewModel to raise the dirty flag without a direct VM dependency.
+    t->Prop("AnnotationChanged", wui::VType::Number, wui::Value::Number(0),
             0, wui::BindingMode::TwoWay);
 
     wui::TypeRegistry::Instance().Register(t);

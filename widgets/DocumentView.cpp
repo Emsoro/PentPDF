@@ -7,6 +7,7 @@
 #undef DrawText  // winuser.h maps DrawText to DrawTextW; PaintCtx owns that name.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace pent {
@@ -14,6 +15,9 @@ namespace {
 
 constexpr float kGap = 16.0f;
 constexpr float kPad = 12.0f;
+constexpr float kWheelPageThreshold = 6.0f; // lines (~2 notches) before a paged turn
+constexpr float kScrollbarWidth = 8.0f;
+constexpr float kScrollbarInset = 2.0f;
 
 wui::Color ArgbToColor(uint32_t v, float alphaScale = 1.0f) {
     const float a = static_cast<float>((v >> 24) & 0xFF) / 255.0f * alphaScale;
@@ -23,7 +27,19 @@ wui::Color ArgbToColor(uint32_t v, float alphaScale = 1.0f) {
 }
 
 float DeviceScale() {
-    const UINT dpi = GetDpiForSystem();
+    // Per-monitor DPI: the host rescales on WM_DPICHANGED, so the system DPI is
+    // wrong once the window moves. The view is focusable, so its window has focus.
+    // When focus is elsewhere (GetFocus() == null), fall back to the LAST seen
+    // window DPI instead of the system DPI: the two differ on mixed-DPI setups,
+    // and flip-flopping between them treated every page bitmap as stale and
+    // forced a synchronous re-render of all visible pages on every other frame.
+    static UINT stickyDpi = 0;
+    UINT dpi = 0;
+    const HWND hwnd = GetFocus();
+    if (hwnd) dpi = GetDpiForWindow(hwnd);
+    if (dpi) stickyDpi = dpi;
+    if (dpi == 0) dpi = stickyDpi;
+    if (dpi == 0) dpi = GetDpiForSystem();
     return dpi == 0 ? 1.0f : static_cast<float>(dpi) / 96.0f;
 }
 
@@ -40,6 +56,8 @@ DocumentView::DocumentView() {
     slotTool_ = SlotOf("Tool");
     slotSelText_ = SlotOf("SelectionText");
     slotSelSeq_ = SlotOf("SelectionSeq");
+    slotSearchSeq_ = SlotOf("SearchSeq");
+    slotAnnotChanged_ = SlotOf("AnnotationChanged");
 }
 
 std::shared_ptr<Book> DocumentView::CurrentBook() const {
@@ -54,9 +72,9 @@ float DocumentView::Zoom() const {
 int DocumentView::Mode() const { return Get<int>(slotMode_); }
 int DocumentView::Tool() const { return Get<int>(slotTool_); }
 
-void DocumentView::SetPage(int page) {
+void DocumentView::PublishPage(int page) {
     auto book = CurrentBook();
-    int count = book && book->doc ? book->doc->PageCount() : 0;
+    const int count = book && book->doc ? book->doc->PageCount() : 0;
     if (count < 1) return;
     page = std::clamp(page, 1, count);
     if (page == page_) return;
@@ -64,7 +82,13 @@ void DocumentView::SetPage(int page) {
     writing_ = true;
     SetSlotValue(slotPage_, wui::Value::Number(page), true);
     writing_ = false;
+    Invalidate(wui::AffectsRender);
+}
+
+void DocumentView::SetPage(int page) {
+    PublishPage(page);
     scroll_ = 0;
+    wheelAccum_ = 0;
     PublishScroll();
     Invalidate(wui::AffectsRender);
 }
@@ -72,11 +96,18 @@ void DocumentView::SetPage(int page) {
 void DocumentView::SetZoom(float zoom) {
     zoom = std::clamp(zoom, 0.25f, 4.0f);
     if (std::fabs(zoom - zoom_) < 0.001f) return;
+    const float ratio = zoom / zoom_;
     zoom_ = zoom;
     writing_ = true;
     SetSlotValue(slotZoom_, wui::Value::Number(zoom), true);
     writing_ = false;
-    scroll_ = 0;
+    wheelAccum_ = 0;
+    if (Mode() == 2) { // continuous: keep the reading position anchored while zooming
+        scroll_ *= ratio;
+        Layout();
+    } else {
+        scroll_ = 0;
+    }
     PublishScroll();
     Invalidate(wui::AffectsRender);
 }
@@ -96,6 +127,48 @@ void DocumentView::PublishScroll() {
     writing_ = true;
     SetSlotValue(slotScroll_, wui::Value::Number(scroll_), true);
     writing_ = false;
+}
+
+void DocumentView::ScrollBy(float delta) {
+    scroll_ += delta;
+    wheelAccum_ = 0;
+    PublishScroll();
+    Layout();
+    UpdatePageFromScroll();
+    Invalidate(wui::AffectsRender);
+}
+
+int DocumentView::PageStep() const { return Mode() == 1 ? 2 : 1; }
+
+void DocumentView::UpdatePageFromScroll() {
+    if (Mode() != 2 || boxes_.empty()) return;
+    const float visibleTop = bounds_.y + 4.0f;
+    int page = boxes_.front().page;
+    for (const auto& b : boxes_) {
+        if (b.rect.Bottom() > visibleTop) { page = b.page; break; }
+    }
+    PublishPage(page);
+}
+
+wui::Rect DocumentView::ScrollbarTrack() const {
+    return wui::Rect{bounds_.Right() - kScrollbarWidth - kScrollbarInset,
+                     bounds_.y + kScrollbarInset, kScrollbarWidth,
+                     std::max(0.0f, bounds_.h - kScrollbarInset * 2.0f)};
+}
+
+float DocumentView::ScrollbarThumbHeight() const {
+    const wui::Rect track = ScrollbarTrack();
+    const float maxScroll = MaxScroll();
+    if (track.h <= 0 || maxScroll <= 0) return 0;
+    return std::max(24.0f, track.h * (bounds_.h / (bounds_.h + maxScroll)));
+}
+
+float DocumentView::ScrollbarThumbTop() const {
+    const wui::Rect track = ScrollbarTrack();
+    const float thumbH = ScrollbarThumbHeight();
+    const float travel = std::max(0.0f, track.h - thumbH);
+    const float t = MaxScroll() > 0 ? std::clamp(scroll_ / MaxScroll(), 0.0f, 1.0f) : 0.0f;
+    return track.y + travel * t;
 }
 
 void DocumentView::Layout() {
@@ -173,7 +246,7 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         const wui::Size s = book->doc->PageSize(box.page, Zoom());
         const wui::Rect dest{r.x, r.y, s.w, s.h};
         const auto page = book->doc->RenderPage(box.page, Zoom(), DeviceScale());
-        if (page.bitmap.Valid()) ctx.DrawBitmap(&page.bitmap, dest);
+        if (page && page->bitmap.Valid()) ctx.DrawBitmap(&page->bitmap, dest);
         ctx.StrokeRect(dest, wui::Color{0.35f, 0.35f, 0.38f, 1.0f}, 1.0f, 0.0f);
 
         if (!book->annotations) continue;
@@ -181,6 +254,20 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         for (size_t i = 0; i < list.Count(); ++i) {
             auto a = list.At(i);
             if (a->page != box.page) continue;
+            if (a->kind == AnnotationKind::Ink) {
+                // Freehand stroke: polyline in page points, drawn per segment so
+                // it scales with zoom and stays above the page bitmap.
+                const wui::Color c = ArgbToColor(a->color, 0.95f);
+                const float width = std::max(1.0f, a->strokeWidth * Zoom());
+                for (size_t p = 1; p < a->points.size(); ++p) {
+                    const wui::Point p0{dest.x + a->points[p - 1].x * Zoom(),
+                                        dest.y + a->points[p - 1].y * Zoom()};
+                    const wui::Point p1{dest.x + a->points[p].x * Zoom(),
+                                        dest.y + a->points[p].y * Zoom()};
+                    ctx.DrawLine(p0, p1, c, width);
+                }
+                continue;
+            }
             const wui::Color c = ArgbToColor(a->color, a->kind == pent::AnnotationKind::Highlight ? 0.35f : 0.75f);
             for (const auto& q : a->quads) {
                 wui::Rect qr{dest.x + q.x * Zoom(), dest.y + q.y * Zoom(),
@@ -190,6 +277,34 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
             }
             if (a->kind == AnnotationKind::Note && a->quads.empty()) {
                 ctx.FillRect(wui::Rect{dest.Right() - 14, dest.y + 8, 8, 8}, ArgbToColor(a->color));
+            }
+        }
+    }
+
+    if (book && !book->searchMarks.empty()) {
+        for (const auto& mark : book->searchMarks) {
+            const PageBox* box = BoxFor(mark.page);
+            if (!box) continue;
+            const bool active = mark.index == book->activeSearchHit;
+            const wui::Color c = active ? wui::Color{1.0f, 0.62f, 0.12f, 0.55f}
+                                        : wui::Color{1.0f, 0.86f, 0.25f, 0.35f};
+            for (const auto& q : mark.quads) {
+                ctx.FillRect(wui::Rect{box->rect.x + q.x * Zoom(), box->rect.y + q.y * Zoom(),
+                                       q.w * Zoom(), q.h * Zoom()}, c);
+            }
+        }
+    }
+
+    if (inkActive_ && !inkPoints_.empty()) {
+        if (const PageBox* box = BoxFor(inkPage_)) {
+            const wui::Color ink{0.145f, 0.388f, 0.922f, 0.95f};
+            const float width = std::max(1.0f, 2.0f * Zoom());
+            for (size_t p = 1; p < inkPoints_.size(); ++p) {
+                const wui::Point p0{box->rect.x + inkPoints_[p - 1].x * Zoom(),
+                                    box->rect.y + inkPoints_[p - 1].y * Zoom()};
+                const wui::Point p1{box->rect.x + inkPoints_[p].x * Zoom(),
+                                    box->rect.y + inkPoints_[p].y * Zoom()};
+                ctx.DrawLine(p0, p1, ink, width);
             }
         }
     }
@@ -205,6 +320,21 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         }
     }
     ctx.PopClip();
+
+    // Right-edge scrollbar, drawn by the view because PaintCtx has no native one.
+    if (MaxScroll() > 0) {
+        const wui::Rect track = ScrollbarTrack();
+        const wui::Color trackColor =
+            wui::ResolveColor(wui::Color{0, 0, 0, 1, wui::Token::CardBorder}, palette);
+        ctx.FillRoundRect(track, kScrollbarWidth * 0.5f,
+                          wui::Color{trackColor.r, trackColor.g, trackColor.b, 0.35f});
+        const wui::Rect thumb{track.x, ScrollbarThumbTop(), kScrollbarWidth,
+                              ScrollbarThumbHeight()};
+        const wui::Color thumbColor =
+            wui::ResolveColor(wui::Color{0, 0, 0, 1, wui::Token::TextSecondary}, palette);
+        ctx.FillRoundRect(thumb, kScrollbarWidth * 0.5f,
+                          wui::Color{thumbColor.r, thumbColor.g, thumbColor.b, 0.6f});
+    }
 }
 
 wui::Point DocumentView::ToPagePoint(const wui::Point& local, const PageBox& box) const {
@@ -236,12 +366,41 @@ void DocumentView::PublishSelection() {
 void DocumentView::OnPointerDown(const wui::Point& local) {
     SetFocused(true);
     Layout();
+    if (MaxScroll() > 0 && ScrollbarTrack().Contains(local)) {
+        const wui::Rect track = ScrollbarTrack();
+        const float thumbH = ScrollbarThumbHeight();
+        const float thumbTop = ScrollbarThumbTop();
+        if (local.y >= thumbTop && local.y <= thumbTop + thumbH) {
+            scrollbarGrab_ = local.y - thumbTop;
+        } else {
+            scrollbarGrab_ = thumbH * 0.5f;
+            const float travel = std::max(1.0f, track.h - thumbH);
+            const float t = std::clamp((local.y - track.y - scrollbarGrab_) / travel, 0.0f, 1.0f);
+            scroll_ = t * MaxScroll();
+            PublishScroll();
+            Layout();
+            UpdatePageFromScroll();
+        }
+        scrollbarDragging_ = true;
+        Invalidate(wui::AffectsRender);
+        return;
+    }
     const int tool = Tool();
     for (const auto& box : boxes_) {
         if (!box.rect.Contains(local)) continue;
         if (tool == 1) { // Pan
             panning_ = true;
             lastPointer_ = local;
+            return;
+        }
+        if (tool == 4) { // Ink: start a freehand stroke on this page
+            auto book = CurrentBook();
+            if (!book || !book->doc) return;
+            inkActive_ = true;
+            inkPage_ = box.page;
+            inkPoints_.clear();
+            inkPoints_.push_back(ToPagePoint(local, box));
+            Invalidate(wui::AffectsRender);
             return;
         }
         auto book = CurrentBook();
@@ -261,12 +420,38 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
 }
 
 void DocumentView::OnPointerMove(const wui::Point& local) {
+    if (scrollbarDragging_) {
+        const wui::Rect track = ScrollbarTrack();
+        const float travel = std::max(1.0f, track.h - ScrollbarThumbHeight());
+        const float t = std::clamp((local.y - track.y - scrollbarGrab_) / travel, 0.0f, 1.0f);
+        scroll_ = t * MaxScroll();
+        PublishScroll();
+        Layout();
+        UpdatePageFromScroll();
+        Invalidate(wui::AffectsRender);
+        return;
+    }
     if (panning_) {
         const float dy = local.y - lastPointer_.y;
         lastPointer_ = local;
         scroll_ -= dy;
         PublishScroll();
         Invalidate(wui::AffectsRender);
+        return;
+    }
+    if (inkActive_) {
+        auto book = CurrentBook();
+        const PageBox* box = BoxFor(inkPage_);
+        if (!book || !book->doc || !box) return;
+        wui::Point pt = ToPagePoint(local, *box);
+        const wui::Size ps = book->doc->PageSize(inkPage_, 1.0f); // page points
+        pt.x = std::clamp(pt.x, 0.0f, ps.w);
+        pt.y = std::clamp(pt.y, 0.0f, ps.h);
+        const wui::Point& last = inkPoints_.back();
+        if (std::fabs(pt.x - last.x) + std::fabs(pt.y - last.y) > 0.75f) {
+            inkPoints_.push_back(pt);
+            Invalidate(wui::AffectsRender);
+        }
         return;
     }
     if (!dragging_) return;
@@ -284,7 +469,14 @@ void DocumentView::OnPointerMove(const wui::Point& local) {
 }
 
 void DocumentView::OnPointerUp(const wui::Point& local) {
+    if (scrollbarDragging_) { scrollbarDragging_ = false; return; }
     if (panning_) { panning_ = false; return; }
+    if (inkActive_) {
+        inkActive_ = false;
+        CommitInk();
+        Invalidate(wui::AffectsRender);
+        return;
+    }
     if (!dragging_) return;
     dragging_ = false;
     const PageBox* box = BoxFor(dragPage_);
@@ -293,15 +485,56 @@ void DocumentView::OnPointerUp(const wui::Point& local) {
     Invalidate(wui::AffectsRender);
 }
 
+void DocumentView::CommitInk() {
+    auto book = CurrentBook();
+    if (!book || !book->annotations || inkPage_ <= 0 || inkPoints_.size() < 2) {
+        inkPoints_.clear();
+        inkPage_ = 0;
+        return;
+    }
+    auto a = std::make_shared<Annotation>(AnnotationStore::NewId());
+    a->kind = AnnotationKind::Ink;
+    a->format = L"pdf";
+    a->fileKey = book->doc ? book->doc->Path() : std::wstring();
+    a->page = inkPage_;
+    a->points = std::move(inkPoints_);
+    a->strokeWidth = 2.0f;
+    a->color = 0xFF2563EB;
+    const auto ticks = std::chrono::system_clock::now().time_since_epoch().count();
+    a->createdAt = std::to_wstring(static_cast<unsigned long long>(ticks));
+    book->annotations->Add(a);
+    inkPoints_.clear();
+    inkPage_ = 0;
+    // Tell the ViewModel a new annotation landed (dirty flag + counters).
+    writing_ = true;
+    SetSlotValue(slotAnnotChanged_, wui::Value::Number(static_cast<double>(++publishedSeq_)), true);
+    writing_ = false;
+}
+
 bool DocumentView::OnPointerWheel(float deltaLines) {
     auto book = CurrentBook();
     if (!book || !book->doc) return false;
+    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
+        SetZoom(Zoom() * (deltaLines > 0 ? 1.1f : 1.0f / 1.1f));
+        return true;
+    }
     Layout();
-    if (MaxScroll() <= 0) return false;
-    scroll_ -= deltaLines * 48.0f;
-    PublishScroll();
-    Layout();
-    Invalidate(wui::AffectsRender);
+    if (Mode() == 2) { // continuous: wheel scrolls the strip freely
+        wheelAccum_ = 0;
+        ScrollBy(-deltaLines * 48.0f);
+        return true;
+    }
+    // Single / two-page: nudge the current page, then turn once the wheel
+    // accumulator passes the threshold (2 notches).
+    wheelAccum_ += deltaLines;
+    if (std::fabs(wheelAccum_) >= kWheelPageThreshold) {
+        SetPage(page_ + (wheelAccum_ < 0 ? PageStep() : -PageStep()));
+    } else {
+        scroll_ -= deltaLines * 16.0f;
+        PublishScroll();
+        Layout();
+        Invalidate(wui::AffectsRender);
+    }
     return true;
 }
 
@@ -310,32 +543,39 @@ bool DocumentView::OnKeyDown(int vk, int modifiers) {
     if (!book || !book->doc) return false;
     const int count = book->doc->PageCount();
     if (count < 1) return false;
-    const bool ctrl = (modifiers & wui::ModCtrl) != 0;
+    (void)modifiers;
+    const bool continuous = Mode() == 2;
     switch (vk) {
     case wui::KeyHome:
-        SetPage(1); return true;
+        if (continuous) ScrollBy(-scroll_); else SetPage(1);
+        return true;
     case wui::KeyEnd:
-        SetPage(count); return true;
+        if (continuous) ScrollBy(MaxScroll() - scroll_); else SetPage(count);
+        return true;
     case wui::KeyPageDown:
     case wui::KeyPageUp: {
         const int dir = vk == wui::KeyPageDown ? 1 : -1;
-        if (Mode() == 2 && !ctrl) {
-            scroll_ += dir * std::max(100.0f, bounds_.h - 40);
-            PublishScroll();
-            Layout();
-        } else {
-            SetPage(page_ + dir);
-        }
-        Invalidate(wui::AffectsRender);
+        if (continuous) ScrollBy(dir * std::max(100.0f, bounds_.h - 40));
+        else SetPage(page_ + dir * PageStep());
         return true;
     }
     case wui::KeyDown:
     case wui::KeyUp: {
         const int dir = vk == wui::KeyDown ? 1 : -1;
-        scroll_ += dir * 48.0f;
-        PublishScroll();
-        Layout();
-        Invalidate(wui::AffectsRender);
+        if (continuous) ScrollBy(dir * std::max(80.0f, bounds_.h * 0.5f));
+        else SetPage(page_ + dir * PageStep()); // up/down turn pages in single/two-page mode
+        return true;
+    }
+    case wui::KeyLeft:
+    case wui::KeyRight: {
+        const int dir = vk == wui::KeyRight ? 1 : -1;
+        if (continuous) {
+            Layout();
+            const PageBox* box = BoxFor(page_ + dir);
+            if (box) ScrollBy(box->rect.y - bounds_.y - kPad);
+        } else {
+            SetPage(page_ + dir * PageStep()); // left/right turn pages too
+        }
         return true;
     }
     default:
@@ -347,15 +587,42 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
     if (writing_) return;
     if (slot == slotPage_) {
         page_ = std::max(1, static_cast<int>(value.num));
+        wheelAccum_ = 0;
+        // TOC / page-number / search jumps must scroll to the page in continuous
+        // mode, otherwise the view stays where it was and the click looks dead.
+        if (Mode() == 2) {
+            Layout();
+            const PageBox* box = BoxFor(page_);
+            if (box) {
+                scroll_ += box->rect.y - bounds_.y - kPad;
+                PublishScroll();
+                Layout();
+            }
+        }
         Invalidate(wui::AffectsRender);
     } else if (slot == slotZoom_) {
-        zoom_ = static_cast<float>(value.num) > 0.05f ? static_cast<float>(value.num) : 1.0f;
+        const float nz = static_cast<float>(value.num) > 0.05f ? static_cast<float>(value.num) : 1.0f;
+        if (std::fabs(nz - zoom_) >= 0.001f) {
+            if (Mode() == 2) { // keep the reading position anchored while zooming
+                scroll_ *= nz / zoom_;
+                zoom_ = nz;
+                Layout();
+            } else {
+                zoom_ = nz;
+                scroll_ = 0;
+            }
+            wheelAccum_ = 0;
+        }
         Invalidate(wui::AffectsRender);
     } else if (slot == slotScroll_) {
         scroll_ = static_cast<float>(value.num);
         Invalidate(wui::AffectsRender);
+    } else if (slot == slotSearchSeq_) {
+        Invalidate(wui::AffectsRender);
     } else if (slot == slotMode_ || slot == slotTool_ || slot == slotBook_) {
         scroll_ = 0;
+        wheelAccum_ = 0;
+        if (slot == slotBook_ && AsBook(value.ref)) SetFocused(true);
         Invalidate(wui::AffectsMeasure | wui::AffectsRender);
     }
 }

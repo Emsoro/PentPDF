@@ -135,9 +135,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                     const auto text = book->doc->TextForRange(1, 0, 7);
                     g_fixtureNote = L"pdf fixture: " + fixture +
                                     L", pages=" + std::to_wstring(book->doc->PageCount()) +
-                                    L", spans=" + std::to_wstring(page.spans.size()) +
-                                    L", pixels=" + std::to_wstring(page.bitmap.pixels.size()) +
+                                    L", spans=" + std::to_wstring(page ? page->spans.size() : 0) +
+                                    L", pixels=" + std::to_wstring(page ? page->bitmap.pixels.size() : 0) +
                                     L", text='" + text + L"'";
+
+                    // Full-text search: find a known word in the fixture and step
+                    // to the first hit (also exercises search -> page jump).
+                    g_vm->SearchText.Set(L"PentPdf");
+                    const std::wstring searchCount = g_vm->SearchCountText.Get();
+                    g_vm->NextSearchHit();
+                    const int searchPage = g_vm->PageIndex.Get();
+                    g_vm->SearchText.Set(L"");
+                    g_fixtureNote += L", search='" + searchCount + L"' page=" +
+                                     std::to_wstring(searchPage);
+
                     // Exercise annotation storage and the close-confirm flow headlessly.
                     wchar_t tmpDir[MAX_PATH]{};
                     GetTempPathW(MAX_PATH, tmpDir);
@@ -211,15 +222,42 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         {L"Ctrl+M", g_vm->AddNoteCommand.Get()},
         {L"Ctrl++", g_vm->ZoomInCommand.Get()},
         {L"Ctrl+-", g_vm->ZoomOutCommand.Get()},
+        {L"Ctrl+1", g_vm->SinglePageCommand.Get()},
+        {L"Ctrl+2", g_vm->TwoPageCommand.Get()},
+        {L"Ctrl+3", g_vm->ContinuousCommand.Get()},
         {L"F9", g_vm->ToggleTocCommand.Get()},
+    };
+
+    // Drag a PDF from Explorer onto the window to open it.
+    options.onFilesDropped = [](const std::vector<std::wstring>& paths) {
+        for (const auto& path : paths) {
+            if (path.size() < 4 || _wcsicmp(path.c_str() + path.size() - 4, L".pdf") != 0) continue;
+            std::wstring error;
+            if (!g_vm->LoadPath(path, error)) g_vm->StatusText.Set(L"Cannot open: " + error);
+        }
     };
 
     const int code = sample::RunSample(instance, options,
                                        std::static_pointer_cast<wui::RefObject>(g_vm));
     if (HasSwitch(L"--selftest") && !g_fixtureNote.empty()) {
         std::printf("%ls\n", g_fixtureNote.c_str());
+        // The GUI subsystem has no console, so also drop the report next to the exe.
+        wchar_t exePath[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        std::wstring log(exePath);
+        const size_t slash = log.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) log.resize(slash);
+        log += L"\\selftest.log";
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, log.c_str(), L"w") == 0 && f) {
+            std::fwprintf(f, L"%ls\n", g_fixtureNote.c_str());
+            std::fclose(f);
+        }
     }
     sample::Shutdown();
-    pent::ShutdownPdfium();
+    // FPDF_DestroyLibrary is intentionally NOT called: pdfium's own static
+    // destructors run after it and touch globals it already freed (read at
+    // addr 0x100, RIP inside pdfium) — an access violation on every exit.
+    // Process teardown reclaims everything, so skipping it is safe here.
     return code;
 }

@@ -37,6 +37,18 @@ struct Selection {
     void Clear() { page = 0; start = end = -1; quads.clear(); text.clear(); }
 };
 
+struct SearchHit {
+    int page = 0;
+    int start = -1;        // inclusive char index
+    int end = -1;          // exclusive
+};
+
+struct SearchMark {
+    int index = -1;        // index into Book::searchHits
+    int page = 0;
+    std::vector<wui::Rect> quads;
+};
+
 // Observable tree node for the left TOC. `Target` is the 1-based page/chapter.
 class OutlineNode final : public wui::ObservableObject, public wui::ITreeItem {
 public:
@@ -83,10 +95,12 @@ public:
     virtual wui::Size PageSize(int page, float scale) const = 0;
     virtual std::vector<std::shared_ptr<OutlineNode>> Outline() const = 0;
     // page is 1-based; `scale` = DIP per PDF point, `deviceScale` = dpi/96 for crisp bitmaps.
-    virtual Page RenderPage(int page, float scale, float deviceScale) = 0;
+    // Returns a cached shared pointer: painting a page must not copy its bitmap.
+    virtual std::shared_ptr<Page> RenderPage(int page, float scale, float deviceScale) = 0;
     virtual int HitTestChar(int page, const wui::Point& pagePoint) = 0;
     virtual std::vector<wui::Rect> QuadsForRange(int page, int start, int end) = 0;
     virtual std::wstring TextForRange(int page, int start, int end) = 0;
+    virtual std::vector<SearchHit> SearchAll(const std::wstring& needle) = 0;
 };
 
 // The RefObject handed to bindings. One book = document + its annotations + the
@@ -96,6 +110,9 @@ public:
     std::shared_ptr<IDocument> doc;
     std::shared_ptr<AnnotationStore> annotations;
     Selection selection;
+    std::vector<SearchHit> searchHits;
+    std::vector<SearchMark> searchMarks;
+    int activeSearchHit = -1;
 };
 
 inline std::shared_ptr<Book> AsBook(const wui::RefPtr& ref) {

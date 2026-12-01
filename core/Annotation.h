@@ -10,7 +10,7 @@
 
 namespace pent {
 
-enum class AnnotationKind : int { Highlight = 0, Underline = 1, Note = 2 };
+enum class AnnotationKind : int { Highlight = 0, Underline = 1, Note = 2, Ink = 3 };
 
 class Annotation final : public wui::ObservableObject {
 public:
@@ -29,10 +29,15 @@ public:
 
     void RefreshPresentation() {
         const bool isNote = kind == AnnotationKind::Note;
-        ListTitle.Set(L"第 " + std::to_wstring(page) + L" 页 · " + (isNote ? L"笔记" : L"高亮"));
-        Preview.Set(isNote && !note.empty() ? note : quote);
-        ColorBrush.Set(isNote ? wui::Color{0.435f, 0.694f, 1.0f, 1.0f}
-                              : wui::Color{0.624f, 0.851f, 0.0f, 1.0f});
+        const bool isInk = kind == AnnotationKind::Ink;
+        const wchar_t* kindName = isInk ? L"笔迹" : isNote ? L"笔记" : L"高亮";
+        ListTitle.Set(L"第 " + std::to_wstring(page) + L" 页 · " + kindName);
+        Preview.Set(isNote && !note.empty() ? note
+                    : isInk ? (L"笔迹 · " + std::to_wstring(points.size()) + L" 点")
+                            : quote);
+        ColorBrush.Set(isInk ? wui::Color{0.145f, 0.388f, 0.922f, 1.0f}
+                      : isNote ? wui::Color{0.435f, 0.694f, 1.0f, 1.0f}
+                               : wui::Color{0.624f, 0.851f, 0.0f, 1.0f});
     }
 
     std::wstring id;
@@ -41,6 +46,8 @@ public:
     std::wstring fileKey;
     int page = 0;
     std::vector<wui::Rect> quads;
+    std::vector<wui::Point> points; // Ink only: freehand polyline, page points, top-left origin
+    float strokeWidth = 2.0f;       // Ink only, in page points
     std::wstring quote;
     std::wstring note;
     uint32_t color = 0xFFFFD54F; // AARRGGBB

@@ -21,10 +21,28 @@ param(
 $ErrorActionPreference = 'Stop'
 $Script = $MyInvocation.MyCommand.Path
 $ProjectDir = Split-Path -Parent $Script
-$Werfs = if ($env:WERFS_DIR) { $env:WERFS_DIR } else { 'D:\Cplusplus\Werfs' }
+function Find-Werfs {
+    $candidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:WERFS_DIR)) { $candidates += $env:WERFS_DIR }
+    $candidates += @(
+        'D:\Work\CPlusPlus\Werfs',
+        'D:\Cplusplus\Werfs',
+        (Join-Path $ProjectDir '..\Werfs')
+    )
+    foreach ($candidate in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+        try { $full = [System.IO.Path]::GetFullPath($candidate) } catch { continue }
+        if ((Test-Path -LiteralPath (Join-Path $full 'framework\src')) -and
+            (Test-Path -LiteralPath (Join-Path $full 'third_party\lunasvg\source'))) { return $full }
+    }
+    throw 'Werfs source tree not found. Set WERFS_DIR to a Werfs checkout (with framework\src and third_party\lunasvg\source).'
+}
+
+$Werfs = Find-Werfs
 $VcpkgStatic = if ($env:VCPKG_ROOT) { Join-Path $env:VCPKG_ROOT 'installed\x64-windows-static' } else { 'c:\vcpkg\installed\x64-windows-static' }
 $Luna = Join-Path $Werfs 'third_party\lunasvg'
 $Pdfium = Join-Path $ProjectDir 'third_party\pdfium'
+$DepsDir = Join-Path $ProjectDir 'third_party\cache'
 
 if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $ProjectDir 'build' }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
@@ -78,6 +96,73 @@ function Invoke-Tool {
 }
 
 # ---------------------------------------------------------------------------
+# Third-party dependencies: fetch once into ignored paths when missing.
+# ---------------------------------------------------------------------------
+function Save-Download {
+    param(
+        [Parameter(Mandatory)][string[]]$Urls,
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Sha256
+    )
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+    $tmp = "$Path.part"
+    Write-Host "Downloading $([System.IO.Path]::GetFileName($Path)) ..." -ForegroundColor Yellow
+    $downloaded = $false
+    $lastError = ''
+    foreach ($url in $Urls) {
+        try {
+            # curl handles GitHub redirects and large release assets more reliably
+            # than Invoke-WebRequest on Windows PowerShell.
+            $curlArgs = @('-sSL', '--fail', '--retry', '5', '--retry-all-errors',
+                          '--connect-timeout', '30', '-H', 'User-Agent: pwsh')
+            if ($url -like 'https://api.github.com/*') { $curlArgs += @('-H', 'Accept: application/octet-stream') }
+            & curl.exe @curlArgs -o $tmp $url | Out-Null
+            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $tmp)) { $downloaded = $true; break }
+        } catch { $lastError = $_.Exception.Message }
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $downloaded) {
+        try {
+            $iwrArgs = @{ Uri = $Urls[0]; OutFile = $tmp; UseBasicParsing = $true; TimeoutSec = 900 }
+            if ($Urls[0] -like 'https://api.github.com/*') {
+                $iwrArgs['Headers'] = @{ Accept = 'application/octet-stream'; 'User-Agent' = 'pwsh' }
+            }
+            Invoke-WebRequest @iwrArgs
+            $downloaded = $true
+        } catch { $lastError = $_.Exception.Message }
+    }
+    if (-not $downloaded) { throw "Failed to download $($Urls[0]) : $lastError" }
+    if ($Sha256 -and ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Sha256)) {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        throw "SHA-256 mismatch for $($Urls[0])"
+    }
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+}
+
+# PDFium static lib built with /MT (CODE_PLAN.md section 1.2). The GitHub API
+# asset URL is a fallback because github.com/.../download can be intermittent.
+$PdfLib = Join-Path $Pdfium 'lib\pdfium-windows-x64.lib'
+if (-not (Test-Path -LiteralPath $PdfLib)) {
+    Save-Download -Urls @(
+        'https://api.github.com/repos/kernoeb/pdfium-static/releases/assets/751304080',
+        'https://github.com/kernoeb/pdfium-static/releases/download/chromium%2F8136/pdfium-windows-x64.lib'
+    ) -Path $PdfLib -Sha256 '4645107b7368422853f78995e43d2f49e639d9df0369ea12a9e4ebe439c54dec'
+}
+
+# nlohmann/json is header-only: prefer vcpkg, otherwise use a cached copy.
+$VcpkgInclude = Join-Path $VcpkgStatic 'include'
+$JsonInclude = Join-Path $DepsDir 'include'
+if (Test-Path -LiteralPath (Join-Path $VcpkgInclude 'nlohmann\json.hpp')) {
+    $JsonInclude = $VcpkgInclude
+} elseif (-not (Test-Path -LiteralPath (Join-Path $JsonInclude 'nlohmann\json.hpp'))) {
+    Save-Download -Urls @(
+        'https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp',
+        'https://cdn.jsdelivr.net/gh/nlohmann/json@v3.11.3/single_include/nlohmann/json.hpp'
+    ) -Path (Join-Path $JsonInclude 'nlohmann\json.hpp') `
+      -Sha256 '9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6'
+}
+
+# ---------------------------------------------------------------------------
 # Paths and flags
 # ---------------------------------------------------------------------------
 $Includes = @(
@@ -93,7 +178,7 @@ $Includes = @(
     (Join-Path $Luna 'plutovg\include'),
     (Join-Path $Luna 'plutovg\source'),
     (Join-Path $Pdfium 'include'),
-    (Join-Path $VcpkgStatic 'include'),
+    $JsonInclude,
     (Join-Path $ProjectDir 'app'),
     (Join-Path $ProjectDir 'app\resources'),
     (Join-Path $ProjectDir 'core'),
@@ -182,7 +267,6 @@ Invoke-Tool 'rc' (@('/nologo', "/fo$ResObj") + $VersionArgs + @(Join-Path $ResDi
 # Link
 # ---------------------------------------------------------------------------
 $Exe = Join-Path $OutDir 'PentPDF.exe'
-$PdfLib = Join-Path $Pdfium 'lib\pdfium-windows-x64.lib'
 $Manifest = Join-Path $ResDir 'app.manifest'
 $Libs = @(
     $PdfLib, 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'ole32.lib',

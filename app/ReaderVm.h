@@ -43,9 +43,13 @@ public:
     void SetTool(int tool);
     void SelectToc();
     void SelectAnnotations();
+    void RunSearch();
+    void NextSearchHit();
+    void PrevSearchHit();
     void CopySelection();
     void HighlightSelection();
     void AddNote();
+    void EditNote();
     void DeleteAnnotation();
     void RequestClose();
     void ToggleTheme();
@@ -78,8 +82,12 @@ public:
 
     wui::ObservableProperty<std::wstring> SelectionText{"SelectionText"};
     wui::ObservableProperty<int> SelectionSeq{"SelectionSeq", 0};
+    wui::ObservableProperty<std::wstring> SearchText{"SearchText"};
+    wui::ObservableProperty<std::wstring> SearchCountText{"SearchCountText"};
+    wui::ObservableProperty<int> SearchSeq{"SearchSeq", 0};
 
     wui::ObservableProperty<int> AnnotationIndex{"AnnotationIndex", -1};
+    wui::ObservableProperty<int> AnnotationChangedSeq{"AnnotationChangedSeq", 0};
     wui::ObservableProperty<std::wstring> NotePrompt{"NotePrompt"};
     wui::ObservableProperty<std::wstring> NoteDialogText{"NoteDialogText"};
     wui::ObservableProperty<bool> NoteDialogOpen{"NoteDialogOpen", false};
@@ -106,6 +114,7 @@ public:
     wui::ObservableProperty<bool> PanToolActive{"PanToolActive", false};
     wui::ObservableProperty<bool> HighlightToolActive{"HighlightToolActive", false};
     wui::ObservableProperty<bool> NoteToolActive{"NoteToolActive", false};
+    wui::ObservableProperty<bool> InkToolActive{"InkToolActive", false};
     wui::ObservableProperty<bool> SingleModeActive{"SingleModeActive", true};
     wui::ObservableProperty<bool> TwoModeActive{"TwoModeActive", false};
     wui::ObservableProperty<bool> ContinuousModeActive{"ContinuousModeActive", false};
@@ -136,14 +145,18 @@ public:
     wui::ObservableProperty<wui::RefPtr> CopyCommand{"CopyCommand"};
     wui::ObservableProperty<wui::RefPtr> HighlightCommand{"HighlightCommand"};
     wui::ObservableProperty<wui::RefPtr> AddNoteCommand{"AddNoteCommand"};
+    wui::ObservableProperty<wui::RefPtr> EditNoteCommand{"EditNoteCommand"};
     wui::ObservableProperty<wui::RefPtr> DeleteAnnotationCommand{"DeleteAnnotationCommand"};
     wui::ObservableProperty<wui::RefPtr> ThemeCommand{"ThemeCommand"};
     wui::ObservableProperty<wui::RefPtr> SelectToolCommand{"SelectToolCommand"};
     wui::ObservableProperty<wui::RefPtr> PanToolCommand{"PanToolCommand"};
     wui::ObservableProperty<wui::RefPtr> HighlightToolCommand{"HighlightToolCommand"};
     wui::ObservableProperty<wui::RefPtr> NoteToolCommand{"NoteToolCommand"};
+    wui::ObservableProperty<wui::RefPtr> InkToolCommand{"InkToolCommand"};
     wui::ObservableProperty<wui::RefPtr> SelectTocCommand{"SelectTocCommand"};
     wui::ObservableProperty<wui::RefPtr> SelectAnnotationsCommand{"SelectAnnotationsCommand"};
+    wui::ObservableProperty<wui::RefPtr> SearchNextCommand{"SearchNextCommand"};
+    wui::ObservableProperty<wui::RefPtr> SearchPrevCommand{"SearchPrevCommand"};
 
 private:
     struct DocState {
@@ -199,6 +212,7 @@ private:
     std::vector<std::unique_ptr<wui::IPropertyObserver>> observers_;
 
     pent::Selection pendingNote_;
+    int editingNoteIndex_ = -1; // >= 0 while the note dialog edits an existing annotation
     bool busy_ = false;
 };
 

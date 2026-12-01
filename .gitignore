@@ -34,5 +34,9 @@
 # Local build outputs
 /build/
 /vc140.pdb
+/third_party/cache/
 /design/wpf/bin/
 /design/wpf/obj/
+
+/sample/
+/selftest.log

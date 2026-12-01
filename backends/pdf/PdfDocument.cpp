@@ -26,6 +26,12 @@ std::wstring FromUtf16(const unsigned short* p, size_t count) {
     return std::wstring(reinterpret_cast<const wchar_t*>(p), count);
 }
 
+// Render 1:1 at the display device resolution: scale * deviceScale exactly
+// matches the pixels the D2D target paints, so text and thin lines are drawn by
+// PDFium at final size instead of being resampled (a supersampled bitmap that
+// is linearly downsampled again reads visibly softer).
+constexpr float kRenderSupersample = 1.0f;
+
 std::wstring ErrorText() {
     switch (FPDF_GetLastError()) {
     case FPDF_ERR_FILE: return L"Cannot open the file.";
@@ -61,7 +67,9 @@ void CollectBookmarks(FPDF_DOCUMENT doc, FPDF_BOOKMARK parent,
 } // namespace
 
 void InitPdfium() { FPDF_InitLibrary(); }
-void ShutdownPdfium() { FPDF_DestroyLibrary(); }
+// No ShutdownPdfium on purpose: FPDF_DestroyLibrary frees globals that
+// pdfium's own static destructors still touch, so exiting after it access
+// violates. The process teardown reclaims the library instead.
 
 bool PdfDocument::Open(const std::wstring& path, std::wstring& error) {
     Close();
@@ -70,11 +78,39 @@ bool PdfDocument::Open(const std::wstring& path, std::wstring& error) {
     doc_ = FPDF_LoadMemDocument64(bytes_.data(), static_cast<size_t>(bytes_.size()), nullptr);
     if (!doc_) { error = ErrorText(); bytes_.clear(); return false; }
     path_ = path;
+
+    // PageSize() is called for every page on each layout / paint. Measure all
+    // pages once here — but via the cheap by-index query instead of FPDF_LoadPage:
+    // loading every page object made an 800-page document spend seconds at open.
+    pageSizes_.clear();
+    const int count = FPDF_GetPageCount(doc_);
+    pageSizes_.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        FS_SIZEF sz{};
+        if (FPDF_GetPageSizeByIndexF(doc_, i, &sz) && sz.width > 0 && sz.height > 0)
+            pageSizes_.push_back({sz.width, sz.height});
+        else
+            pageSizes_.push_back({});
+    }
+
+    // Start the lazy prefetch worker (see PrefetchWorker).
+    quitting_ = false;
+    worker_ = std::thread(&PdfDocument::PrefetchWorker, this);
     return true;
 }
 
 void PdfDocument::Close() {
+    {
+        std::lock_guard<std::mutex> lock(renderMutex_);
+        quitting_ = true;
+        prefetch_.clear();
+    }
+    prefetchCv_.notify_all();
+    if (worker_.joinable()) worker_.join();
     cache_.clear();
+    lru_.clear();
+    quadSpanCache_.clear();
+    pageSizes_.clear();
     cachedScale_ = -1.0f;
     cachedDeviceScale_ = -1.0f;
     if (doc_) { FPDF_CloseDocument(doc_); doc_ = nullptr; }
@@ -85,21 +121,20 @@ void PdfDocument::Close() {
 int PdfDocument::PageCount() const { return doc_ ? FPDF_GetPageCount(doc_) : 0; }
 
 wui::Size PdfDocument::PageSize(int page, float scale) const {
-    if (!doc_ || page < 1 || page > PageCount()) return {};
-    FPDF_PAGE p = FPDF_LoadPage(doc_, page - 1);
-    if (!p) return {};
-    const wui::Size s{FPDF_GetPageWidthF(p) * scale, FPDF_GetPageHeightF(p) * scale};
-    FPDF_ClosePage(p);
-    return s;
+    if (page < 1 || page > static_cast<int>(pageSizes_.size())) return {};
+    const wui::Size& s = pageSizes_[page - 1];
+    return {s.w * scale, s.h * scale};
 }
 
 std::vector<std::shared_ptr<OutlineNode>> PdfDocument::Outline() const {
     std::vector<std::shared_ptr<OutlineNode>> out;
     if (!doc_) return out;
+    std::lock_guard<std::mutex> lock(renderMutex_);
     CollectBookmarks(doc_, nullptr, out, 0);
     return out;
 }
 
+// Lock must be held (renderMutex_): pdfium forbids concurrent document use.
 std::vector<TextSpan> PdfDocument::SpansForPage(int page, float scale) {
     std::vector<TextSpan> spans;
     if (!doc_ || page < 1 || page > PageCount()) return spans;
@@ -109,6 +144,14 @@ std::vector<TextSpan> PdfDocument::SpansForPage(int page, float scale) {
     FPDF_TEXTPAGE text = FPDFText_LoadPage(p);
     if (text) {
         const int count = FPDFText_CountChars(text);
+        // One batched text query instead of reloading the page for every single
+        // character (the old per-char TextAt made first renders very slow).
+        std::wstring all;
+        if (count > 0) {
+            std::vector<unsigned short> buf(static_cast<size_t>(count) + 1, 0);
+            const int n = FPDFText_GetText(text, 0, count, buf.data());
+            if (n > 1) all = FromUtf16(buf.data(), static_cast<size_t>(n - 1));
+        }
         spans.reserve(count);
         for (int i = 0; i < count; ++i) {
             double left = 0, right = 0, bottom = 0, top = 0;
@@ -119,7 +162,7 @@ std::vector<TextSpan> PdfDocument::SpansForPage(int page, float scale) {
                                   static_cast<float>(pageH - top) * scale,
                                   static_cast<float>(right - left) * scale,
                                   static_cast<float>(top - bottom) * scale};
-            span.text = TextAt(page, i);
+            if (static_cast<size_t>(i) < all.size()) span.text.assign(1, all[static_cast<size_t>(i)]);
             spans.push_back(std::move(span));
         }
         FPDFText_ClosePage(text);
@@ -128,40 +171,43 @@ std::vector<TextSpan> PdfDocument::SpansForPage(int page, float scale) {
     return spans;
 }
 
-std::wstring PdfDocument::TextAt(int page, int index) {
-    FPDF_PAGE p = FPDF_LoadPage(doc_, page - 1);
-    if (!p) return {};
-    FPDF_TEXTPAGE text = FPDFText_LoadPage(p);
-    std::wstring out;
-    if (text) {
-        std::vector<unsigned short> buf(3, 0);
-        const int n = FPDFText_GetText(text, index, 1, buf.data());
-        if (n > 1) out = FromUtf16(buf.data(), static_cast<size_t>(n - 1));
-        FPDFText_ClosePage(text);
+std::shared_ptr<Page> PdfDocument::RenderPage(int page, float scale, float deviceScale) {
+    if (!doc_ || page < 1 || page > PageCount()) return nullptr;
+    std::shared_ptr<Page> result;
+    {
+        std::lock_guard<std::mutex> lock(renderMutex_);
+        result = RenderPageLocked(page, scale, deviceScale);
+        if (result) EnqueuePrefetchLocked(page, scale, deviceScale);
     }
-    FPDF_ClosePage(p);
-    return out;
+    prefetchCv_.notify_one();
+    return result;
 }
 
-Page PdfDocument::RenderPage(int page, float scale, float deviceScale) {
-    Page result;
-    if (!doc_ || page < 1 || page > PageCount()) return result;
+// Lock held. Renders and caches one page.
+std::shared_ptr<Page> PdfDocument::RenderPageLocked(int page, float scale, float deviceScale) {
+    if (!doc_ || page < 1 || page > PageCount()) return nullptr;
     if (scale <= 0.01f) scale = 1.0f;
     if (cachedScale_ != scale || cachedDeviceScale_ != deviceScale) {
         cache_.clear();
+        lru_.clear();
         cachedScale_ = scale;
         cachedDeviceScale_ = deviceScale;
     }
     auto it = cache_.find(page);
-    if (it != cache_.end()) return it->second;
+    if (it != cache_.end()) {
+        lru_.remove(page);
+        lru_.push_back(page);
+        return it->second; // no bitmap copy on every paint
+    }
 
     FPDF_PAGE p = FPDF_LoadPage(doc_, page - 1);
-    if (!p) return result;
-    result.w = FPDF_GetPageWidthF(p);
-    result.h = FPDF_GetPageHeightF(p);
-    const float renderScale = scale * deviceScale;
-    const int px = std::clamp(static_cast<int>(std::ceil(result.w * renderScale)), 1, 4096);
-    const int py = std::clamp(static_cast<int>(std::ceil(result.h * renderScale)), 1, 4096);
+    if (!p) return nullptr;
+    auto result = std::make_shared<Page>();
+    result->w = FPDF_GetPageWidthF(p);
+    result->h = FPDF_GetPageHeightF(p);
+    const float renderScale = scale * deviceScale * kRenderSupersample;
+    const int px = std::clamp(static_cast<int>(std::ceil(result->w * renderScale)), 1, 4096);
+    const int py = std::clamp(static_cast<int>(std::ceil(result->h * renderScale)), 1, 4096);
 
     FPDF_BITMAP bmp = FPDFBitmap_CreateEx(px, py, 4, nullptr, 0);
     if (bmp) {
@@ -170,31 +216,69 @@ Page PdfDocument::RenderPage(int page, float scale, float deviceScale) {
                               FPDF_ANNOT | FPDF_RENDER_LIMITEDIMAGECACHE);
         uint8_t* bits = reinterpret_cast<uint8_t*>(FPDFBitmap_GetBuffer(bmp));
         const int stride = FPDFBitmap_GetStride(bmp);
-        result.bitmap.width = px;
-        result.bitmap.height = py;
-        result.bitmap.pixels.resize(static_cast<size_t>(px) * py);
+        result->bitmap.width = px;
+        result->bitmap.height = py;
+        result->bitmap.pixels.resize(static_cast<size_t>(px) * py);
         for (int y = 0; y < py; ++y) {
             uint8_t* row = bits + static_cast<size_t>(y) * stride;
             for (int x = 0; x < px; ++x) {
                 const uint8_t b = row[x * 4 + 0];
                 const uint8_t g = row[x * 4 + 1];
                 const uint8_t r = row[x * 4 + 2];
-                result.bitmap.pixels[static_cast<size_t>(y) * px + x] =
+                result->bitmap.pixels[static_cast<size_t>(y) * px + x] =
                     0xFF000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
             }
         }
         FPDFBitmap_Destroy(bmp);
     }
 
-    result.spans = SpansForPage(page, scale);
+    result->spans = SpansForPage(page, scale);
     FPDF_ClosePage(p);
-    if (cache_.size() >= 4) cache_.erase(cache_.begin());
+    constexpr size_t kMaxCachedPages = 8;
     cache_[page] = result;
+    lru_.push_back(page);
+    while (cache_.size() > kMaxCachedPages) {
+        cache_.erase(lru_.front());
+        lru_.pop_front();
+    }
     return result;
+}
+
+// Lock held. Queue the neighbouring pages so the worker fills them while the
+// user keeps scrolling; stale-scale jobs are dropped when they pop.
+void PdfDocument::EnqueuePrefetchLocked(int page, float scale, float deviceScale) {
+    if (quitting_ || !doc_) return;
+    constexpr size_t kMaxPrefetchJobs = 4;
+    const int count = PageCount();
+    for (const int p : {page - 1, page + 1}) {
+        if (p < 1 || p > count) continue;
+        if (cache_.count(p)) continue;
+        if (prefetch_.size() >= kMaxPrefetchJobs) prefetch_.pop_front();
+        prefetch_.push_back({p, scale, deviceScale});
+    }
+}
+
+void PdfDocument::PrefetchWorker() {
+    std::unique_lock<std::mutex> lock(renderMutex_);
+    for (;;) {
+        prefetchCv_.wait(lock, [this] { return quitting_ || !prefetch_.empty(); });
+        if (quitting_) return;
+        const PrefetchJob job = prefetch_.front();
+        prefetch_.pop_front();
+        if (job.scale != cachedScale_ || job.deviceScale != cachedDeviceScale_) continue;
+        if (cache_.count(job.page)) continue;
+        if (RenderPageLocked(job.page, job.scale, job.deviceScale)) {
+            // Speculative fill: mark as least recently used so real views evict
+            // prefetched pages first.
+            lru_.remove(job.page);
+            lru_.push_front(job.page);
+        }
+    }
 }
 
 int PdfDocument::HitTestChar(int page, const wui::Point& pagePoint) {
     if (!doc_ || page < 1 || page > PageCount()) return -1;
+    std::lock_guard<std::mutex> lock(renderMutex_);
     FPDF_PAGE p = FPDF_LoadPage(doc_, page - 1);
     if (!p) return -1;
     const float pageH = FPDF_GetPageHeightF(p);
@@ -213,7 +297,11 @@ int PdfDocument::HitTestChar(int page, const wui::Point& pagePoint) {
 std::vector<wui::Rect> PdfDocument::QuadsForRange(int page, int start, int end) {
     std::vector<wui::Rect> out;
     if (end <= start) return out;
-    const auto spans = SpansForPage(page, 1.0f);
+    std::lock_guard<std::mutex> lock(renderMutex_); // may fill the text layer on doc_
+    auto it = quadSpanCache_.find(page);
+    if (it == quadSpanCache_.end())
+        it = quadSpanCache_.emplace(page, SpansForPage(page, 1.0f)).first;
+    const auto& spans = it->second;
     for (const auto& s : spans) {
         if (s.index < start || s.index >= end) continue;
         if (!out.empty()) {
@@ -230,8 +318,36 @@ std::vector<wui::Rect> PdfDocument::QuadsForRange(int page, int start, int end) 
     return out;
 }
 
+std::vector<SearchHit> PdfDocument::SearchAll(const std::wstring& needle) {
+    std::vector<SearchHit> out;
+    if (!doc_ || needle.empty()) return out;
+    std::lock_guard<std::mutex> lock(renderMutex_);
+    constexpr size_t kMaxHits = 2000;
+    for (int p = 1; p <= PageCount() && out.size() < kMaxHits; ++p) {
+        FPDF_PAGE page = FPDF_LoadPage(doc_, p - 1);
+        if (!page) continue;
+        FPDF_TEXTPAGE text = FPDFText_LoadPage(page);
+        if (text) {
+            FPDF_SCHHANDLE h = FPDFText_FindStart(
+                text, reinterpret_cast<FPDF_WIDESTRING>(needle.c_str()), 0, 0);
+            if (h) {
+                while (out.size() < kMaxHits && FPDFText_FindNext(h)) {
+                    const int index = FPDFText_GetSchResultIndex(h);
+                    const int count = FPDFText_GetSchCount(h);
+                    if (index >= 0 && count > 0) out.push_back({p, index, index + count});
+                }
+                FPDFText_FindClose(h);
+            }
+            FPDFText_ClosePage(text);
+        }
+        FPDF_ClosePage(page);
+    }
+    return out;
+}
+
 std::wstring PdfDocument::TextForRange(int page, int start, int end) {
     if (!doc_ || page < 1 || page > PageCount() || end <= start) return {};
+    std::lock_guard<std::mutex> lock(renderMutex_);
     FPDF_PAGE p = FPDF_LoadPage(doc_, page - 1);
     if (!p) return {};
     FPDF_TEXTPAGE text = FPDFText_LoadPage(p);

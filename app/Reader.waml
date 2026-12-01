@@ -18,7 +18,7 @@
                     Command="{Binding SaveAnnotationsCommand}"/>
             <Border Width="1" Height="22" Background="CardBorder" Margin="5,0"/>
 
-            <Grid Height="28" ColumnDefinitions="Auto,Auto,Auto,Auto">
+            <Grid Height="28" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto">
               <Button Grid.Column="0" Content="▣ 选择" Height="28" CornerRadius="6" FontSize="11"
                       Background="#38C9FF1A" Foreground="TextPrimary" BorderThickness="0"
                       Visibility="{Binding SelectToolActive, Converter=BoolToVisibility}"
@@ -51,6 +51,14 @@
                       Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
                       Visibility="{Binding NoteToolActive, Converter=BoolToVisibilityInverted}"
                       Command="{Binding NoteToolCommand}"/>
+              <Button Grid.Column="4" Content="✒ 笔绘" Height="28" CornerRadius="6" FontSize="11"
+                      Background="#38C9FF1A" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding InkToolActive, Converter=BoolToVisibility}"
+                      Command="{Binding InkToolCommand}"/>
+              <Button Grid.Column="4" Content="✒ 笔绘" Height="28" CornerRadius="6" FontSize="11"
+                      Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                      Visibility="{Binding InkToolActive, Converter=BoolToVisibilityInverted}"
+                      Command="{Binding InkToolCommand}"/>
             </Grid>
             <Border Width="1" Height="22" Background="CardBorder" Margin="5,0"/>
 
@@ -93,8 +101,8 @@
                       Background="#00000000" BorderThickness="0"
                       Command="{Binding ZoomOutCommand}"/>
             </Grid>
-            <TextBlock Text="{Binding ZoomText}" Width="44" FontSize="11" FontWeight="Bold"
-                       TextAlignment="Center" VerticalAlignment="Center"/>
+            <TextBlock Text="{Binding ZoomText}" Width="44" Height="26" FontSize="11" FontWeight="Bold"
+                       Padding="0,0,0,4" TextAlignment="Center" VerticalAlignment="Center"/>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
               <SvgImage Source="app/resources/icons/zoom_in.svg" Width="12" Height="12"
@@ -115,13 +123,14 @@
             </Grid>
             <TextBox Text="{Binding PageNumberText, Mode=TwoWay}" Width="22" Height="26"
                      FontSize="11" TextAlignment="Center" VerticalAlignment="Center"
-                     Padding="0,8,0,0" BorderThickness="0" Background="#00000000"
+                     Padding="0,3,0,0"
+                     BorderThickness="0" Background="#00000000"
                      Foreground="TextPrimary" FontWeight="Bold"/>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="1,0,0,0">
-              <TextBlock Text="/ " Height="26" FontSize="11" FontWeight="Bold"
+              <TextBlock Text="/ " Height="26" FontSize="11" FontWeight="Bold" Padding="0,0,0,6"
                          Foreground="TextSecondary" VerticalAlignment="Center"/>
               <TextBlock Text="{Binding PageTotalText}" Height="26" FontSize="11" FontWeight="Bold"
-                         Foreground="TextSecondary" VerticalAlignment="Center"/>
+                         Padding="0,0,0,6" Foreground="TextSecondary" VerticalAlignment="Center"/>
             </StackPanel>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
@@ -133,23 +142,31 @@
             </Grid>
           </StackPanel>
 
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
                       HorizontalAlignment="Center" VerticalAlignment="Center">
+            <TextBox Text="{Binding SearchText, Mode=TwoWay}" Width="220" Height="26"
+                     FontSize="11" Padding="8,6,8,6" BorderThickness="1"
+                     PlaceholderText="搜索文档…" VerticalAlignment="Center"/>
+            <TextBlock Text="{Binding SearchCountText}" Height="26" FontSize="10"
+                       FontWeight="Bold" Foreground="TextSecondary" Padding="0,0,0,2"
+                       MinWidth="56" TextAlignment="Center" VerticalAlignment="Center"/>
+            <Button Content="‹" Width="24" Height="24" CornerRadius="6" FontSize="12"
+                    Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                    Command="{Binding SearchPrevCommand}"/>
+            <Button Content="›" Width="24" Height="24" CornerRadius="6" FontSize="12"
+                    Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                    Command="{Binding SearchNextCommand}"/>
+          </StackPanel>
+
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
+                      HorizontalAlignment="Right" VerticalAlignment="Center">
             <Border CornerRadius="10" Padding="6,2" Background="ControlFill"
                     Visibility="{Binding IsDirty, Converter=BoolToVisibility}">
               <TextBlock Text="未保存" FontSize="10" FontWeight="Bold" Foreground="Accent"/>
             </Border>
-            <Border Height="22" CornerRadius="11" Padding="8,2" Background="ControlFill" MaxWidth="300">
-              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Shape Kind="Ellipse" ShapeWidth="7" ShapeHeight="7" Fill="Accent"/>
-                <TextBlock Text="{Binding StatusLabel}" FontSize="10" FontWeight="Bold"
-                           Foreground="TextSecondary" TextTrimming="CharacterEllipsis"/>
-              </StackPanel>
-            </Border>
+            <Button Content="◐ 主题" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                    Command="{Binding ThemeCommand}"/>
           </StackPanel>
-
-          <Button Grid.Column="2" Content="◐ 主题" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
-                  Command="{Binding ThemeCommand}"/>
         </Grid>
 
         <Border Margin="4,2,4,0" Padding="8,2" BorderBrush="CardBorder" BorderThickness="0,1,0,0">
@@ -225,6 +242,12 @@
                   Command="{Binding ExpandAllCommand}"/>
           <Button Content="收缩全部" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
                   Command="{Binding CollapseAllCommand}"/>
+          <Button Content="编辑笔记" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
+                  Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}"
+                  Command="{Binding EditNoteCommand}"/>
+          <Button Content="删除所选" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
+                  Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}"
+                  Command="{Binding DeleteAnnotationCommand}"/>
         </StackPanel>
         <ScrollViewer Grid.Row="1" ShowScrollBar="True">
           <Grid>
@@ -270,7 +293,9 @@
                     ViewMode="{Binding ViewMode, Mode=TwoWay}"
                     Tool="{Binding Tool}"
                     SelectionText="{Binding SelectionText, Mode=TwoWay}"
-                    SelectionSeq="{Binding SelectionSeq, Mode=TwoWay}"/>
+                    SelectionSeq="{Binding SelectionSeq, Mode=TwoWay}"
+                    SearchSeq="{Binding SearchSeq, Mode=TwoWay}"
+                    AnnotationChanged="{Binding AnnotationChangedSeq, Mode=TwoWay}"/>
     </Grid>
 
     <!-- ============ 5. dialogs ============ -->

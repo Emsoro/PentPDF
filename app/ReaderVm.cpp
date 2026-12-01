@@ -15,6 +15,7 @@ constexpr int kToolSelect = 0;
 constexpr int kToolPan = 1;
 constexpr int kToolHighlight = 2;
 constexpr int kToolNote = 3;
+constexpr int kToolInk = 4;
 
 std::wstring Stamp() {
     const auto t = std::chrono::system_clock::now().time_since_epoch().count();
@@ -36,14 +37,15 @@ ReaderVm::ReaderVm()
     REG(ViewMode); REG(PageIndex); REG(Zoom); REG(ScrollOffset); REG(Tool);
     REG(PanActive); REG(HighlightActive); REG(NoteActive);
     REG(SelectionText); REG(SelectionSeq);
-    REG(AnnotationIndex); REG(NotePrompt); REG(NoteDialogText);
+    REG(SearchText); REG(SearchCountText); REG(SearchSeq);
+    REG(AnnotationIndex); REG(AnnotationChangedSeq); REG(NotePrompt); REG(NoteDialogText);
     REG(NoteDialogOpen); REG(NoteDialogResult);
     REG(CloseRequested); REG(ClosePromptMessage); REG(ClosePromptOpen);
     REG(ClosePromptResult);
     REG(ActivePath); REG(DocumentTitle); REG(StatusText); REG(StatusLabel);
     REG(PageText); REG(PageNumberText); REG(PageTotalText); REG(ZoomText); REG(AnnotationCountText); REG(ModeHint);
     REG(AnnotationTabText); REG(ToolStatusText);
-    REG(SelectToolActive); REG(PanToolActive); REG(HighlightToolActive); REG(NoteToolActive);
+    REG(SelectToolActive); REG(PanToolActive); REG(HighlightToolActive); REG(NoteToolActive); REG(InkToolActive);
     REG(SingleModeActive); REG(TwoModeActive); REG(ContinuousModeActive);
     REG(SingleBg); REG(SingleFg); REG(TwoBg); REG(TwoFg);
     REG(ContinuousBg); REG(ContinuousFg);
@@ -54,9 +56,11 @@ ReaderVm::ReaderVm()
     REG(ExpandAllCommand); REG(CollapseAllCommand);
     REG(SinglePageCommand); REG(TwoPageCommand); REG(ContinuousCommand);
     REG(CopyCommand); REG(HighlightCommand); REG(AddNoteCommand);
+    REG(EditNoteCommand);
     REG(DeleteAnnotationCommand); REG(ThemeCommand);
-    REG(SelectToolCommand); REG(PanToolCommand); REG(HighlightToolCommand); REG(NoteToolCommand);
+    REG(SelectToolCommand); REG(PanToolCommand); REG(HighlightToolCommand); REG(NoteToolCommand); REG(InkToolCommand);
     REG(SelectTocCommand); REG(SelectAnnotationsCommand);
+    REG(SearchNextCommand); REG(SearchPrevCommand);
 
     BindCommand("Open", OpenCommand, [this] { OpenDocument(); });
     BindCommand("Close", CloseCommand, [this] { RequestClose(); });
@@ -75,17 +79,22 @@ ReaderVm::ReaderVm()
     BindCommand("Copy", CopyCommand, [this] { CopySelection(); });
     BindCommand("Highlight", HighlightCommand, [this] { HighlightSelection(); });
     BindCommand("AddNote", AddNoteCommand, [this] { AddNote(); });
+    BindCommand("EditNote", EditNoteCommand, [this] { EditNote(); });
     BindCommand("DeleteAnnotation", DeleteAnnotationCommand, [this] { DeleteAnnotation(); });
     BindCommand("Theme", ThemeCommand, [this] { ToggleTheme(); });
     BindCommand("SelectTool", SelectToolCommand, [this] { SetTool(kToolSelect); });
     BindCommand("PanTool", PanToolCommand, [this] { SetTool(kToolPan); });
     BindCommand("HighlightTool", HighlightToolCommand, [this] { SetTool(kToolHighlight); });
     BindCommand("NoteTool", NoteToolCommand, [this] { SetTool(kToolNote); });
+    BindCommand("InkTool", InkToolCommand, [this] { SetTool(kToolInk); });
     BindCommand("SelectToc", SelectTocCommand, [this] { SelectToc(); });
     BindCommand("SelectAnnotations", SelectAnnotationsCommand, [this] { SelectAnnotations(); });
+    BindCommand("SearchNext", SearchNextCommand, [this] { NextSearchHit(); });
+    BindCommand("SearchPrev", SearchPrevCommand, [this] { PrevSearchHit(); });
 
     Watch(TocSelected, [this](const wui::Value& v) { OnTocSelected(v); });
     Watch(SelectionSeq, [this](const wui::Value& v) { OnSelectionChanged(v); });
+    Watch(SearchText, [this](const wui::Value&) { RunSearch(); });
     Watch(CloseRequested, [this](const wui::Value& v) { OnCloseRequested(v); });
     Watch(ClosePromptResult, [this](const wui::Value& v) { OnCloseResult(v); });
     Watch(NoteDialogResult, [this](const wui::Value& v) { OnNoteResult(v); });
@@ -104,6 +113,12 @@ ReaderVm::ReaderVm()
         if (busy_) return;
         if (v.flag) SyncTool(kToolNote);
         else if (Tool.Get() == kToolNote) SyncTool(kToolSelect);
+    });
+    Watch(AnnotationChangedSeq, [this](const wui::Value& v) {
+        // The DocumentView commits ink strokes itself; bump = new annotation.
+        if (switching_ || static_cast<int>(v.num) <= 0) return;
+        IsDirty.Set(true);
+        RefreshStatus();
     });
     Watch(PageIndex, [this](const wui::Value&) {
         if (!switching_) {
@@ -197,6 +212,8 @@ void ReaderVm::ActivateTab(int index) {
     ScrollOffset.Set(0.0);
     SelectionText.Set(L"");
     SelectionSeq.Set(0);
+    SearchText.Set(L"");
+    SearchCountText.Set(L"");
     AnnotationIndex.Set(-1);
     IsDirty.Set(state->dirty);
     TocSelected.Set(nullptr);
@@ -250,6 +267,60 @@ void ReaderVm::SelectToc() {
 void ReaderVm::SelectAnnotations() {
     TocTabActive.Set(false);
     AnnotTabActive.Set(true);
+}
+
+void ReaderVm::RunSearch() {
+    auto book = CurrentBook();
+    const std::wstring needle = SearchText.Get();
+    if (!book || !book->doc) {
+        if (book) {
+            book->searchHits.clear();
+            book->searchMarks.clear();
+            book->activeSearchHit = -1;
+        }
+        SearchCountText.Set(L"");
+        SearchSeq.Set(SearchSeq.Get() + 1);
+        return;
+    }
+    book->searchHits.clear();
+    book->searchMarks.clear();
+    book->activeSearchHit = -1;
+    if (!needle.empty()) {
+        book->searchHits = book->doc->SearchAll(needle);
+        book->searchMarks.reserve(book->searchHits.size());
+        for (size_t i = 0; i < book->searchHits.size(); ++i) {
+            const auto& hit = book->searchHits[i];
+            SearchMark mark;
+            mark.index = static_cast<int>(i);
+            mark.page = hit.page;
+            mark.quads = book->doc->QuadsForRange(hit.page, hit.start, hit.end);
+            book->searchMarks.push_back(std::move(mark));
+        }
+    }
+    if (needle.empty()) SearchCountText.Set(L"");
+    else if (book->searchHits.empty()) SearchCountText.Set(L"无结果");
+    else SearchCountText.Set(L"1 / " + std::to_wstring(book->searchHits.size()));
+    SearchSeq.Set(SearchSeq.Get() + 1);
+}
+
+void ReaderVm::NextSearchHit() {
+    auto book = CurrentBook();
+    if (!book || book->searchHits.empty()) return;
+    const int n = static_cast<int>(book->searchHits.size());
+    book->activeSearchHit = (book->activeSearchHit + 1) % n;
+    SearchCountText.Set(std::to_wstring(book->activeSearchHit + 1) + L" / " + std::to_wstring(n));
+    SearchSeq.Set(SearchSeq.Get() + 1);
+    PageIndex.Set(book->searchHits[book->activeSearchHit].page);
+}
+
+void ReaderVm::PrevSearchHit() {
+    auto book = CurrentBook();
+    if (!book || book->searchHits.empty()) return;
+    const int n = static_cast<int>(book->searchHits.size());
+    book->activeSearchHit = book->activeSearchHit <= 0 ? n - 1 : book->activeSearchHit - 1;
+    SearchCountText.Set(std::to_wstring(book->activeSearchHit + 1) + L" / " + std::to_wstring(n));
+    SearchSeq.Set(SearchSeq.Get() + 1);
+    PageIndex.Set(book->searchHits[book->activeSearchHit].page);
 }
 
 void ReaderVm::AddOutlineBranch(const std::shared_ptr<OutlineNode>& node) {
@@ -363,7 +434,8 @@ void ReaderVm::RefreshStatus() {
     AnnotationTabText.Set(L"注释 " + std::to_wstring(annotations));
     const std::wstring toolName = Tool.Get() == kToolPan ? L"平移"
         : Tool.Get() == kToolHighlight ? L"高亮"
-        : Tool.Get() == kToolNote ? L"笔记" : L"选择";
+        : Tool.Get() == kToolNote ? L"笔记"
+        : Tool.Get() == kToolInk ? L"笔绘" : L"选择";
     const size_t selected = book->selection.text.size();
     ToolStatusText.Set(toolName + (selected ? L" · " + std::to_wstring(selected) + L" 字符" : L""));
     ReadProgress.Set(static_cast<double>(page) / std::max(1, count));
@@ -388,6 +460,7 @@ void ReaderVm::SyncTool(int tool) {
     PanToolActive.Set(tool == kToolPan);
     HighlightToolActive.Set(tool == kToolHighlight);
     NoteToolActive.Set(tool == kToolNote);
+    InkToolActive.Set(tool == kToolInk);
     RefreshStatus();
     busy_ = false;
 }
@@ -439,6 +512,8 @@ void ReaderVm::CloseActive() {
     ScrollOffset.Set(0.0);
     SelectionText.Set(L"");
     SelectionSeq.Set(0);
+    SearchText.Set(L"");
+    SearchCountText.Set(L"");
     IsDirty.Set(false);
     NoteDialogOpen.Set(false);
     ClosePromptOpen.Set(false);
@@ -503,11 +578,15 @@ void ReaderVm::OnCloseResult(const wui::Value& v) {
 void ReaderVm::ZoomIn() { Zoom.Set(std::min(4.0, Zoom.Get() * 1.25)); }
 void ReaderVm::ZoomOut() { Zoom.Set(std::max(0.25, Zoom.Get() / 1.25)); }
 void ReaderVm::FitWidth() { Zoom.Set(1.0); }
-void ReaderVm::PrevPage() { PageIndex.Set(std::max(1, PageIndex.Get() - 1)); }
+void ReaderVm::PrevPage() {
+    const int step = ViewMode.Get() == 1 ? 2 : 1; // dual page advances by a spread
+    PageIndex.Set(std::max(1, PageIndex.Get() - step));
+}
 void ReaderVm::NextPage() {
     auto book = CurrentBook();
     const int count = book && book->doc ? book->doc->PageCount() : 1;
-    PageIndex.Set(std::min(count, PageIndex.Get() + 1));
+    const int step = ViewMode.Get() == 1 ? 2 : 1;
+    PageIndex.Set(std::min(count, PageIndex.Get() + step));
 }
 
 void ReaderVm::ToggleToc() {
@@ -565,6 +644,27 @@ void ReaderVm::AddNote() {
     NoteDialogOpen.Set(true);
 }
 
+void ReaderVm::EditNote() {
+    auto book = CurrentBook();
+    const int index = AnnotationIndex.Get();
+    if (!book || !book->annotations || index < 0) {
+        StatusText.Set(L"Select an annotation in the list first.");
+        return;
+    }
+    auto a = book->annotations->At(index);
+    if (!a || a->kind != AnnotationKind::Note) {
+        StatusText.Set(L"Only note annotations can be edited.");
+        return;
+    }
+    editingNoteIndex_ = index;
+    NoteDialogText.Set(a->note);
+    std::wstring quote = a->quote;
+    if (quote.size() > 60) quote = quote.substr(0, 60) + L"…";
+    NotePrompt.Set(L"Edit note on: " + quote);
+    NoteDialogResult.Set(-1);
+    NoteDialogOpen.Set(true);
+}
+
 void ReaderVm::OnNoteResult(const wui::Value& v) {
     if (busy_) return;
     const int result = static_cast<int>(v.num);
@@ -573,7 +673,12 @@ void ReaderVm::OnNoteResult(const wui::Value& v) {
     NoteDialogOpen.Set(false);
     if (result == 1) {
         auto book = CurrentBook();
-        if (book && book->annotations && !pendingNote_.Empty()) {
+        if (editingNoteIndex_ >= 0) { // dialog edited an existing note
+            if (book && book->annotations) {
+                book->annotations->SetNote(editingNoteIndex_, NoteDialogText.Get());
+                RefreshStatus();
+            }
+        } else if (book && book->annotations && !pendingNote_.Empty()) {
             auto a = std::make_shared<Annotation>(AnnotationStore::NewId());
             a->kind = AnnotationKind::Note;
             a->format = L"pdf";
@@ -591,6 +696,7 @@ void ReaderVm::OnNoteResult(const wui::Value& v) {
         }
     }
     pendingNote_.Clear();
+    editingNoteIndex_ = -1;
     NoteDialogResult.Set(-1);
     busy_ = false;
 }
@@ -605,8 +711,13 @@ void ReaderVm::OnSelectionChanged(const wui::Value& v) {
 
 void ReaderVm::OnTocSelected(const wui::Value& v) {
     if (!v.ref) return;
-    for (size_t i = 0; i < outline_->Count(); ++i) {
-        if (auto* found = FindNode(outline_->At(i), v.ref)) {
+    // Search the outline that is actually bound to the TreeView (per-tab), not
+    // the shared outline_ list: LoadPath builds state->outline and never fills
+    // outline_, so the old lookup silently found nothing and clicks were dead.
+    auto list = std::dynamic_pointer_cast<wui::ObservableList<OutlineNode>>(Outline.Get());
+    if (!list) return;
+    for (size_t i = 0; i < list->Count(); ++i) {
+        if (auto* found = FindNode(list->At(i), v.ref)) {
             if (found->target > 0) PageIndex.Set(found->target);
             return;
         }
@@ -631,7 +742,12 @@ void ReaderVm::OnAnnotationSelected(const wui::Value& v) {
     auto a = book->annotations->At(index);
     if (!a) return;
     if (a->page > 0) PageIndex.Set(a->page);
-    if (!a->quads.empty()) ScrollOffset.Set(std::max(0.0f, a->quads.front().y - 120.0f));
+    // Quads are in page points; ScrollOffset is in DIP, so scale by zoom or the
+    // jump lands far off the annotation at any zoom other than 100%.
+    if (!a->quads.empty()) {
+        const double z = std::max(0.05, Zoom.Get());
+        ScrollOffset.Set(std::max(0.0, a->quads.front().y * z - 120.0));
+    }
 }
 
 } // namespace pent

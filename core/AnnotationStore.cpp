@@ -44,6 +44,19 @@ wui::Rect RectFromJson(const nlohmann::json& j) {
     return r;
 }
 
+nlohmann::json PointToJson(const wui::Point& p) {
+    return nlohmann::json::array({p.x, p.y});
+}
+
+wui::Point PointFromJson(const nlohmann::json& j) {
+    wui::Point p{0, 0};
+    if (j.is_array() && j.size() >= 2) {
+        p.x = j[0].get<float>();
+        p.y = j[1].get<float>();
+    }
+    return p;
+}
+
 } // namespace
 
 AnnotationStore::AnnotationStore()
@@ -77,6 +90,10 @@ bool AnnotationStore::Load() {
             if (j.contains("quads") && j["quads"].is_array()) {
                 for (const auto& q : j["quads"]) a->quads.push_back(RectFromJson(q));
             }
+            if (j.contains("points") && j["points"].is_array()) {
+                for (const auto& p : j["points"]) a->points.push_back(PointFromJson(p));
+            }
+            a->strokeWidth = j.value("strokeWidth", 2.0f);
             a->Title.Set(a->quote);
             a->NoteText.Set(a->note);
             a->RefreshPresentation();
@@ -96,6 +113,8 @@ bool AnnotationStore::Save() {
         auto a = list_->At(i);
         nlohmann::json quads = nlohmann::json::array();
         for (const auto& q : a->quads) quads.push_back(RectToJson(q));
+        nlohmann::json points = nlohmann::json::array();
+        for (const auto& p : a->points) points.push_back(PointToJson(p));
         root.push_back({
             {"id", wui::WideToUtf8(a->id)},
             {"kind", static_cast<int>(a->kind)},
@@ -103,6 +122,8 @@ bool AnnotationStore::Save() {
             {"fileKey", wui::WideToUtf8(a->fileKey)},
             {"page", a->page},
             {"quads", quads},
+            {"points", points},
+            {"strokeWidth", a->strokeWidth},
             {"quote", wui::WideToUtf8(a->quote)},
             {"note", wui::WideToUtf8(a->note)},
             {"color", a->color},
