@@ -217,7 +217,10 @@ std::shared_ptr<Page> PdfDocument::RenderPageLocked(int page, float scale, float
     auto result = std::make_shared<Page>();
     result->w = FPDF_GetPageWidthF(p);
     result->h = FPDF_GetPageHeightF(p);
-    const float renderScale = scale * deviceScale * kRenderSupersample;
+    // Zoomed-out pages still raster at full device resolution and let the GPU
+    // minify with a high-quality filter: pdfium's own anti-aliasing at 0.5x
+    // looks mushy next to a proper downscale of a 1:1 raster.
+    const float renderScale = std::max(scale, 1.0f) * deviceScale * kRenderSupersample;
     const int px = std::clamp(static_cast<int>(std::ceil(result->w * renderScale)), 1, 4096);
     const int py = std::clamp(static_cast<int>(std::ceil(result->h * renderScale)), 1, 4096);
 

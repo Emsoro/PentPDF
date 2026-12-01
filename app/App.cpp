@@ -260,6 +260,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         }
     };
 
+    // Drag a PDF onto the exe icon: the path arrives as a bare argument, which
+    // SampleHost would otherwise mistake for a WAML markup file.
+    options.onLaunchFile = [](const std::wstring& path) {
+        if (path.size() < 4 || _wcsicmp(path.c_str() + path.size() - 4, L".pdf") != 0) return false;
+        std::wstring error;
+        if (!g_vm->LoadPath(path, error)) {
+            MessageBoxW(nullptr, (L"Cannot open: " + error).c_str(), L"PentPDF", MB_ICONERROR);
+        }
+        return true; // consumed either way: a PDF is never WAML markup
+    };
+
     const int code = sample::RunSample(instance, options,
                                        std::static_pointer_cast<wui::RefObject>(g_vm));
     if (HasSwitch(L"--selftest") && !g_fixtureNote.empty()) {

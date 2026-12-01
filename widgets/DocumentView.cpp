@@ -96,6 +96,7 @@ void DocumentView::SetPage(int page) {
 void DocumentView::SetZoom(float zoom) {
     zoom = std::clamp(zoom, 0.25f, 4.0f);
     if (std::fabs(zoom - zoom_) < 0.001f) return;
+    pendingFitWidth_ = false; // manual zoom wins until the next book/mode/resize event
     const float ratio = zoom / zoom_;
     zoom_ = zoom;
     writing_ = true;
@@ -217,6 +218,31 @@ const DocumentView::PageBox* DocumentView::BoxFor(int page) const {
     return nullptr;
 }
 
+// Zoom that aligns the current page's width with the view, leaving the standard
+// padding on both sides. Returns 0 when there is nothing to fit yet.
+float DocumentView::FitWidthZoom() const {
+    auto book = CurrentBook();
+    if (!book || !book->doc || book->doc->PageCount() < 1) return 0.0f;
+    const int count = book->doc->PageCount();
+    const int page = std::clamp(page_, 1, count);
+    const float baseW = book->doc->PageSize(page, 1.0f).w;
+    if (baseW <= 1.0f || bounds_.w <= 2 * kPad) return 0.0f;
+    return std::clamp((bounds_.w - 2 * kPad) / baseW, 0.25f, 4.0f);
+}
+
+// Publishes a new zoom to the slot and keeps the reading position anchored: the
+// scroll offset scales with the zoom so continuous mode stays on the same text.
+void DocumentView::ApplyZoom(float zoom) {
+    if (zoom <= 0.0f || std::fabs(zoom - Zoom()) < 0.001f) return;
+    scroll_ *= zoom / Zoom();
+    zoom_ = zoom;
+    wheelAccum_ = 0;
+    writing_ = true;
+    SetSlotValue(slotZoom_, wui::Value::Number(zoom_), true);
+    writing_ = false;
+    Invalidate(wui::AffectsMeasure | wui::AffectsRender);
+}
+
 wui::Size DocumentView::Measure(const wui::Size& available) {
     desired_ = available;
     ApplySizeConstraints();
@@ -224,24 +250,24 @@ wui::Size DocumentView::Measure(const wui::Size& available) {
 }
 
 void DocumentView::Arrange(const wui::Rect& finalRect) {
-    // Single/two-page modes: keep the page's fill fraction constant while the
-    // window changes size, so maximizing scales the page up to use the screen
-    // and restoring shrinks it back. Continuous mode is left alone -- its
-    // anchored reading position is worth more than auto-scaling there.
-    const bool hadSize = bounds_.w > 1.0f && bounds_.h > 1.0f;
+    const bool firstLayout = bounds_.w <= 1.0f || bounds_.h <= 1.0f;
     const float oldWidth = bounds_.w;
     Widget::Arrange(finalRect);
-    if (hadSize && Mode() != 2 && std::fabs(finalRect.w - oldWidth) > 0.5f) {
-        const float ratio = finalRect.w / oldWidth;
-        const float nz = std::clamp(Zoom() * ratio, 0.25f, 4.0f);
-        if (std::fabs(nz - Zoom()) >= 0.001f) {
-            scroll_ *= nz / Zoom(); // keep the same reading position inside the page
-            zoom_ = nz;
-            wheelAccum_ = 0;
-            writing_ = true;
-            SetSlotValue(slotZoom_, wui::Value::Number(zoom_), true);
-            writing_ = false;
-        }
+    if (Mode() == 2) {
+        // Continuous mode always aligns the page width with the view -- at
+        // startup, on maximize and on restore. A recorded zoom would show up
+        // here wildly over- or under-sized (a maximized session records 200%+
+        // that then lands in a small window). Manual zoom still works until the
+        // next window resize re-fits it. The first Arrange can run before the
+        // ViewMode binding has synced, so also arm the pending flag and let the
+        // first paint settle it.
+        pendingFitWidth_ = true;
+        ApplyZoom(FitWidthZoom());
+    } else if (!firstLayout && std::fabs(finalRect.w - oldWidth) > 0.5f) {
+        // Single/two-page modes: keep the page's fill fraction constant while
+        // the window changes size, so maximizing scales the page up to use the
+        // screen and restoring shrinks it back.
+        ApplyZoom(Zoom() * finalRect.w / oldWidth);
     }
     Layout();
     ClampScroll();
@@ -249,6 +275,13 @@ void DocumentView::Arrange(const wui::Rect& finalRect) {
 }
 
 void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette) {
+    // Continuous-mode width fit can be armed before the ViewMode binding syncs
+    // (first Arrange runs with the default mode) -- settle it on the first
+    // frame, when the book, mode and view size are all known.
+    if (pendingFitWidth_ && Mode() == 2) {
+        pendingFitWidth_ = false;
+        ApplyZoom(FitWidthZoom());
+    }
     const wui::Color bg = Get<wui::Color>(slotBackground_);
     ctx.FillRect(bounds_, bg.a > 0 ? wui::ResolveColor(bg, palette)
                                       : wui::ResolveColor(wui::Color{0, 0, 0, 1, wui::Token::AppBackground}, palette));
@@ -640,6 +673,12 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
     } else if (slot == slotMode_ || slot == slotTool_ || slot == slotBook_) {
         scroll_ = 0;
         wheelAccum_ = 0;
+        // Switching to continuous mode (or opening a document while already in
+        // it) re-fits the page width to the view, so a zoom picked for paged
+        // reading -- or a zoom remembered from a maximized session -- does not
+        // carry over oversized. Settled on the first paint after this.
+        if (slot == slotMode_ || slot == slotBook_) pendingFitWidth_ = true;
+        if (slot == slotMode_ && static_cast<int>(value.num) == 2) ApplyZoom(FitWidthZoom());
         if (slot == slotBook_ && AsBook(value.ref)) SetFocused(true);
         Invalidate(wui::AffectsMeasure | wui::AffectsRender);
     }

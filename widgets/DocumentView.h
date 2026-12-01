@@ -41,6 +41,8 @@ private:
     void PublishPage(int page);
     void SetPage(int page);
     void SetZoom(float zoom);
+    float FitWidthZoom() const;
+    void ApplyZoom(float zoom);
     void ScrollBy(float delta);
     void UpdatePageFromScroll();
     int PageStep() const;
@@ -71,6 +73,7 @@ private:
     int page_ = 1;
     float zoom_ = 1.0f;
     float scroll_ = 0.0f;
+    bool pendingFitWidth_ = false;
     float wheelAccum_ = 0.0f; // wheel lines since the last paged turn
     int publishedSeq_ = 0;
 
