@@ -4,6 +4,11 @@
 IDI_APP  ICON  "app.ico"
 IDR_WAML_PENT  WAML_DOC  "../Reader.waml"
 
+IDR_SVG_ZOOM_OUT  SVG  "icons/zoom_out.svg"
+IDR_SVG_ZOOM_IN   SVG  "icons/zoom_in.svg"
+IDR_SVG_PAGE_PREV SVG  "icons/page_prev.svg"
+IDR_SVG_PAGE_NEXT SVG  "icons/page_next.svg"
+
 1 VERSIONINFO
  FILEVERSION    WUI_VERSION_COMMA
  PRODUCTVERSION WUI_VERSION_COMMA
