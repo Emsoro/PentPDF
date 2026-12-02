@@ -96,7 +96,7 @@
 
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/zoom_out.svg" Width="12" Height="12"
+              <SvgImage Source="res:svg/401" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -106,7 +106,7 @@
                        Padding="0,0,0,4" TextAlignment="Center" VerticalAlignment="Center"/>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/zoom_in.svg" Width="12" Height="12"
+              <SvgImage Source="res:svg/402" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -116,7 +116,7 @@
 
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/page_prev.svg" Width="12" Height="12"
+              <SvgImage Source="res:svg/403" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"
@@ -138,7 +138,7 @@
             </StackPanel>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="app/resources/icons/page_next.svg" Width="12" Height="12"
+              <SvgImage Source="res:svg/404" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Background="#00000000" BorderThickness="0"

@@ -5,6 +5,11 @@
 #define IDR_WAML_PENT       301
 #define IDI_APP             303
 
+#define IDR_SVG_ZOOM_OUT    401
+#define IDR_SVG_ZOOM_IN     402
+#define IDR_SVG_PAGE_PREV   403
+#define IDR_SVG_PAGE_NEXT   404
+
 #ifndef WUI_VERSION_MAJOR
 #define WUI_VERSION_MAJOR 1
 #endif
