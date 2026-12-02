@@ -8,6 +8,9 @@ IDR_SVG_ZOOM_OUT  SVG  "icons/zoom_out.svg"
 IDR_SVG_ZOOM_IN   SVG  "icons/zoom_in.svg"
 IDR_SVG_PAGE_PREV SVG  "icons/page_prev.svg"
 IDR_SVG_PAGE_NEXT SVG  "icons/page_next.svg"
+IDR_SVG_PEN_FINE  SVG  "icons/pen_tip_fine.svg"
+IDR_SVG_PEN_MEDIUM SVG "icons/pen_tip_medium.svg"
+IDR_SVG_PEN_BOLD  SVG  "icons/pen_tip_bold.svg"
 
 1 VERSIONINFO
  FILEVERSION    WUI_VERSION_COMMA

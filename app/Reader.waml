@@ -232,21 +232,21 @@
                               Background="#FF8E5BD6" IsChecked="{Binding InkColor5On, Mode=TwoWay}"/>
                 <TextBlock Text="粗细" FontSize="10" FontWeight="Bold" Foreground="TextSecondary" Margin="6,0,2,0"/>
                 <Grid Width="24" Height="20">
-                  <SvgImage Source="app/resources/icons/pen_tip_fine.svg" Width="14" Height="14"
+                  <SvgImage Source="res:svg/405" Width="14" Height="14"
                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
                   <ToggleButton Content="" Width="24" Height="20" CornerRadius="4"
                                 Background="#01000000" BorderThickness="1"
                                 IsChecked="{Binding InkFineOn, Mode=TwoWay}"/>
                 </Grid>
                 <Grid Width="24" Height="20">
-                  <SvgImage Source="app/resources/icons/pen_tip_medium.svg" Width="14" Height="14"
+                  <SvgImage Source="res:svg/406" Width="14" Height="14"
                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
                   <ToggleButton Content="" Width="24" Height="20" CornerRadius="4"
                                 Background="#01000000" BorderThickness="1"
                                 IsChecked="{Binding InkMediumOn, Mode=TwoWay}"/>
                 </Grid>
                 <Grid Width="24" Height="20">
-                  <SvgImage Source="app/resources/icons/pen_tip_bold.svg" Width="14" Height="14"
+                  <SvgImage Source="res:svg/407" Width="14" Height="14"
                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
                   <ToggleButton Content="" Width="24" Height="20" CornerRadius="4"
                                 Background="#01000000" BorderThickness="1"

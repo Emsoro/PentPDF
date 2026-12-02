@@ -9,6 +9,9 @@
 #define IDR_SVG_ZOOM_IN     402
 #define IDR_SVG_PAGE_PREV   403
 #define IDR_SVG_PAGE_NEXT   404
+#define IDR_SVG_PEN_FINE    405
+#define IDR_SVG_PEN_MEDIUM  406
+#define IDR_SVG_PEN_BOLD    407
 
 #ifndef WUI_VERSION_MAJOR
 #define WUI_VERSION_MAJOR 1
