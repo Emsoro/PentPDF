@@ -524,7 +524,7 @@ annotate=1/1, closePrompt=1/1, notes=3
 
 ```powershell
 pwsh -File build.ps1 release -Run      # 构建并跑 --selftest
-.\build\PentPDF.exe                    # 正常启动，File ▸ Open
+.\build\PentPDF.exe                    # 正常启动，点击“打开”选择 PDF
 .\build\PentPDF.exe --doc=<path.pdf>   # 直接打开指定 PDF（--doc= 是单个开关参数，
                                        # 因为 SampleHost 把裸参数当 WAML 路径）
 ```

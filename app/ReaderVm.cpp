@@ -879,11 +879,18 @@ void ReaderVm::OnAnnotationSelected(const wui::Value& v) {
     auto a = book->annotations->At(index);
     if (!a) return;
     if (a->page > 0) PageIndex.Set(a->page);
-    // Quads are in page units; ScrollOffset is in DIP, so scale by zoom or the
-    // jump lands far off the annotation at any zoom other than 100%.
-    if (!a->quads.empty()) {
-        const double z = std::max(0.05, Zoom.Get());
-        ScrollOffset.Set(std::max(0.0, a->quads.front().y * z - 120.0));
+
+    // Paged modes: ScrollOffset is the in-page offset, so scale page units by zoom.
+    // Continuous mode: PageIndex already scrolls to that page's absolute top;
+    // writing a page-local y here would yank the view back toward page 1.
+    if (ViewMode.Get() != 2) {
+        float targetY = -1.0f;
+        if (!a->quads.empty()) targetY = a->quads.front().y;
+        else if (!a->points.empty()) targetY = a->points.front().y;
+        if (targetY >= 0.0f) {
+            const double z = std::max(0.05, Zoom.Get());
+            ScrollOffset.Set(std::max(0.0, targetY * z - 120.0));
+        }
     }
 }
 

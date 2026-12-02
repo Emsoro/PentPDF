@@ -60,6 +60,7 @@
                       Visibility="{Binding InkToolActive, Converter=BoolToVisibilityInverted}"
                       Command="{Binding InkToolCommand}"/>
             </Grid>
+
             <Border Width="1" Height="22" Background="CardBorder" Margin="5,0"/>
 
             <Border CornerRadius="8" Padding="2" Background="ControlFill"
@@ -178,7 +179,7 @@
         </Grid>
 
         <Border Margin="4,2,4,0" Padding="8,2" BorderBrush="CardBorder" BorderThickness="0,1,0,0">
-          <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,1*">
+          <Grid ColumnDefinitions="Auto,Auto,Auto,1*">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
               <TextBlock Text="进度" FontSize="9" FontWeight="Bold" Foreground="TextSecondary"/>
               <ProgressBar Width="60" Height="4" Margin="6,0,0,0" Maximum="1"
@@ -189,17 +190,69 @@
               <TextBlock Text="{Binding PageText}" FontSize="10" FontWeight="Bold"/>
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
-              <TextBlock Text="缩放" FontSize="9" FontWeight="Bold" Foreground="TextSecondary" Margin="0,0,5,0"/>
-              <TextBlock Text="{Binding ZoomText}" FontSize="10" FontWeight="Bold"/>
-            </StackPanel>
-            <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
               <TextBlock Text="注释" FontSize="9" FontWeight="Bold" Foreground="TextSecondary" Margin="0,0,5,0"/>
               <TextBlock Text="{Binding AnnotationCountText}" FontSize="10" FontWeight="Bold"/>
             </StackPanel>
-            <StackPanel Grid.Column="4" Orientation="Horizontal" HorizontalAlignment="Right"
-                        VerticalAlignment="Center">
+            <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right"
+                        VerticalAlignment="Center" Spacing="4">
               <TextBlock Text="工具 / 选区" FontSize="9" FontWeight="Bold" Foreground="TextSecondary" Margin="0,0,5,0"/>
               <TextBlock Text="{Binding ToolStatusText}" FontSize="10" FontWeight="Bold"/>
+
+              <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"
+                          Visibility="{Binding HighlightToolActive, Converter=BoolToVisibility}">
+                <TextBlock Text="高亮色" FontSize="10" FontWeight="Bold" Foreground="TextSecondary" Margin="4,0,2,0"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FFFFD54F" IsChecked="{Binding HLColor0On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FF9FD900" IsChecked="{Binding HLColor1On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FFFF7EB6" IsChecked="{Binding HLColor2On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FF7EC8FF" IsChecked="{Binding HLColor3On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FFFFA64F" IsChecked="{Binding HLColor4On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FFB79CFF" IsChecked="{Binding HLColor5On, Mode=TwoWay}"/>
+              </StackPanel>
+
+              <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"
+                          Visibility="{Binding InkToolActive, Converter=BoolToVisibility}">
+                <TextBlock Text="笔色" FontSize="10" FontWeight="Bold" Foreground="TextSecondary" Margin="4,0,2,0"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FF23273D" IsChecked="{Binding InkColor0On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FFFF4D4D" IsChecked="{Binding InkColor1On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FF2563EB" IsChecked="{Binding InkColor2On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FF2E9E5B" IsChecked="{Binding InkColor3On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FFFF9F0A" IsChecked="{Binding InkColor4On, Mode=TwoWay}"/>
+                <ToggleButton Content="" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
+                              Background="#FF8E5BD6" IsChecked="{Binding InkColor5On, Mode=TwoWay}"/>
+                <TextBlock Text="粗细" FontSize="10" FontWeight="Bold" Foreground="TextSecondary" Margin="6,0,2,0"/>
+                <Grid Width="24" Height="20">
+                  <SvgImage Source="app/resources/icons/pen_tip_fine.svg" Width="14" Height="14"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  <ToggleButton Content="" Width="24" Height="20" CornerRadius="4"
+                                Background="#01000000" BorderThickness="1"
+                                IsChecked="{Binding InkFineOn, Mode=TwoWay}"/>
+                </Grid>
+                <Grid Width="24" Height="20">
+                  <SvgImage Source="app/resources/icons/pen_tip_medium.svg" Width="14" Height="14"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  <ToggleButton Content="" Width="24" Height="20" CornerRadius="4"
+                                Background="#01000000" BorderThickness="1"
+                                IsChecked="{Binding InkMediumOn, Mode=TwoWay}"/>
+                </Grid>
+                <Grid Width="24" Height="20">
+                  <SvgImage Source="app/resources/icons/pen_tip_bold.svg" Width="14" Height="14"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  <ToggleButton Content="" Width="24" Height="20" CornerRadius="4"
+                                Background="#01000000" BorderThickness="1"
+                                IsChecked="{Binding InkBoldOn, Mode=TwoWay}"/>
+                </Grid>
+              </StackPanel>
             </StackPanel>
           </Grid>
         </Border>

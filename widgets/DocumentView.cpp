@@ -350,11 +350,29 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
 
     auto paintInk = [&](const std::vector<wui::Point>& pts, const wui::Color& c,
                         float width, int tip, const wui::Rect& origin) {
-        for (size_t p = 1; p < pts.size(); ++p) {
-            const wui::Point p0{origin.x + pts[p - 1].x * scale,
-                                origin.y + pts[p - 1].y * scale};
-            const wui::Point p1{origin.x + pts[p].x * scale,
-                                origin.y + pts[p].y * scale};
+        if (pts.empty()) return;
+        // Chaikin subdivision turns the sampled polyline into a smooth stroke.
+        // Keep the original points in the sidecar; smoothing is a paint concern.
+        std::vector<wui::Point> smooth = pts;
+        for (int pass = 0; pass < 2 && smooth.size() > 2; ++pass) {
+            std::vector<wui::Point> next;
+            next.reserve(smooth.size() * 2);
+            next.push_back(smooth.front());
+            for (size_t i = 0; i + 1 < smooth.size(); ++i) {
+                const wui::Point& a = smooth[i];
+                const wui::Point& b = smooth[i + 1];
+                next.push_back({a.x * 0.75f + b.x * 0.25f, a.y * 0.75f + b.y * 0.25f});
+                next.push_back({a.x * 0.25f + b.x * 0.75f, a.y * 0.25f + b.y * 0.75f});
+            }
+            next.push_back(smooth.back());
+            smooth.swap(next);
+        }
+
+        for (size_t p = 1; p < smooth.size(); ++p) {
+            const wui::Point p0{origin.x + smooth[p - 1].x * scale,
+                                origin.y + smooth[p - 1].y * scale};
+            const wui::Point p1{origin.x + smooth[p].x * scale,
+                                origin.y + smooth[p].y * scale};
             if (tip == 1) { // square nib: axis-aligned quad per segment
                 const float hw = width * 0.5f;
                 ctx.FillRect(wui::Rect{std::min(p0.x, p1.x) - hw,
@@ -363,7 +381,35 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                                        std::fabs(p1.y - p0.y) + width}, c);
             } else {
                 ctx.DrawLine(p0, p1, c, width);
+                ctx.FillEllipse(wui::Rect{p1.x - width * 0.5f, p1.y - width * 0.5f,
+                                          width, width}, c); // round joint
             }
+        }
+    };
+
+    auto paintHighlight = [&](const std::vector<wui::Rect>& quads, const wui::Color& c,
+                              const wui::Rect& origin) {
+        if (quads.empty()) return;
+        // PDF text quads hug the glyph boxes. A marker stroke should have one
+        // uniform height per line, centred on the text, with rounded ends.
+        float pageBand = 0.0f;
+        for (const auto& q : quads) pageBand = std::max(pageBand, q.h);
+        pageBand = std::clamp(pageBand * 1.6f, 8.0f, 22.0f);
+        const float band = pageBand * scale;
+
+        std::vector<wui::Rect> bands;
+        for (const auto& q : quads) {
+            const float centre = origin.y + (q.y + q.h * 0.5f) * scale;
+            const wui::Rect r{origin.x + q.x * scale, centre - band * 0.5f, q.w * scale, band};
+            if (!bands.empty() && std::fabs(bands.back().y - r.y) < 2.0f &&
+                r.x <= bands.back().Right() + 3.0f) {
+                bands.back().w = r.Right() - bands.back().x;
+            } else {
+                bands.push_back(r);
+            }
+        }
+        for (const auto& r : bands) {
+            ctx.FillRoundRect(r, std::min(band * 0.5f, 5.0f), c);
         }
     };
 
@@ -433,14 +479,18 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                 continue;
             }
             const wui::Color c = ArgbToColor(a->color, a->kind == pent::AnnotationKind::Highlight ? 0.35f : 0.75f);
-            for (const auto& q : a->quads) {
-                wui::Rect qr{dest.x + q.x * scale, dest.y + q.y * scale,
-                             q.w * scale, q.h * scale};
-                if (a->kind == AnnotationKind::Underline)
-                    qr = wui::Rect{qr.x, qr.Bottom() - 2, qr.w, 2};
-                else if (a->kind == AnnotationKind::StrikeThrough)
-                    qr = wui::Rect{qr.x, qr.y + qr.h * 0.5f - 1, qr.w, 2};
-                ctx.FillRect(qr, c);
+            if (a->kind == AnnotationKind::Highlight) {
+                paintHighlight(a->quads, c, dest);
+            } else {
+                for (const auto& q : a->quads) {
+                    wui::Rect qr{dest.x + q.x * scale, dest.y + q.y * scale,
+                                 q.w * scale, q.h * scale};
+                    if (a->kind == AnnotationKind::Underline)
+                        qr = wui::Rect{qr.x, qr.Bottom() - 2, qr.w, 2};
+                    else if (a->kind == AnnotationKind::StrikeThrough)
+                        qr = wui::Rect{qr.x, qr.y + qr.h * 0.5f - 1, qr.w, 2};
+                    ctx.FillRect(qr, c);
+                }
             }
             if (a->kind == AnnotationKind::Note) {
                 const wui::Rect mark{dest.Right() - 16, dest.y + 8, 10, 10};
@@ -789,8 +839,13 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
     } else if (slot == slotSearchSeq_) {
         Invalidate(wui::AffectsRender);
     } else if (slot == slotMode_ || slot == slotTool_ || slot == slotBook_) {
-        scroll_ = 0;
-        wheelAccum_ = 0;
+        // Changing the active tool must not move the viewport. Only a mode or
+        // document change resets the scroll position; otherwise clicking a tool
+        // button in continuous mode jumps back to page 1.
+        if (slot != slotTool_) {
+            scroll_ = 0;
+            wheelAccum_ = 0;
+        }
         // Switching to continuous mode (or opening a document while already in
         // it) re-fits the page width to the view, so a zoom picked for paged
         // reading -- or a zoom remembered from a maximized session -- does not

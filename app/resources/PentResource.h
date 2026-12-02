@@ -9,7 +9,7 @@
 #define WUI_VERSION_MAJOR 1
 #endif
 #ifndef WUI_VERSION_MINOR
-#define WUI_VERSION_MINOR 0
+#define WUI_VERSION_MINOR 1
 #endif
 #ifndef WUI_VERSION_PATCH
 #define WUI_VERSION_PATCH 0
