@@ -306,10 +306,11 @@
                    Visibility="{Binding TocVisible, Converter=BoolToVisibility}"/>
 
           <Border Grid.Column="1" BorderBrush="CardBorder" BorderThickness="1,0,0,0">
-            <Grid ColumnDefinitions="28,*">
+            <Grid ColumnDefinitions="40,*">
               <Button Grid.Column="0" Content="☰" Width="28" Height="28" CornerRadius="6"
+                      Margin="12,0,0,0" Padding="0"
                       Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
-                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      HorizontalAlignment="Left" VerticalAlignment="Center"
                       Command="{Binding ToggleTocCommand}"/>
               <TabView Grid.Column="1" Height="34" ItemsSource="{Binding Documents}"
                        SelectedIndex="{Binding TabSelectedIndex, Mode=TwoWay}"
@@ -323,8 +324,10 @@
 
       <!-- ============ 3. left panel: outline / annotations ============ -->
       <Grid Grid.Row="1" Grid.Column="0" RowDefinitions="Auto,*" Background="CardBackground"
+            WheelTarget="SideOutline|SideAnnotationScroll"
             Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
-        <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,8">
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,8"
+                    WheelTarget="SideOutline|SideAnnotationScroll">
           <Grid Width="26" Height="26">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
                     BorderThickness="0"/>
