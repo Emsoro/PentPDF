@@ -308,6 +308,7 @@
           <Border Grid.Column="1" BorderBrush="CardBorder" BorderThickness="1,0,0,0">
             <Grid ColumnDefinitions="40,*">
               <Button Grid.Column="0" Content="☰" Width="28" Height="28" CornerRadius="6"
+                      Style="{StaticResource FocuslessIcon}"
                       Margin="12,0,0,0" Padding="0"
                       Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
                       HorizontalAlignment="Left" VerticalAlignment="Center"
