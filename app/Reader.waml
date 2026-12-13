@@ -346,7 +346,8 @@
             Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,2"
                     WheelTarget="SideOutline|SideAnnotationScroll">
-          <Grid Width="26" Height="26">
+          <Grid Width="26" Height="26"
+                Visibility="{Binding TocTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
                     BorderThickness="0"/>
             <SvgImage Source="res:svg/408" Width="16" Height="16"
@@ -355,7 +356,8 @@
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
                     BorderThickness="0" Command="{Binding ExpandAllCommand}"/>
           </Grid>
-          <Grid Width="26" Height="26">
+          <Grid Width="26" Height="26"
+                Visibility="{Binding TocTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
                     BorderThickness="0"/>
             <SvgImage Source="res:svg/409" Width="16" Height="16"
