@@ -368,7 +368,7 @@
                      ItemHeight="24" Indent="14" FontSize="11"
                      Background="ControlFill" SelectionFill="CardBackground"
                      Visibility="{Binding TocTabActive, Converter=BoolToVisibility}"/>
-        <ScrollViewer Grid.Row="1" ShowScrollBar="True"
+        <ScrollViewer x:Name="SideAnnotationScroll" Grid.Row="1" ShowScrollBar="True"
                       Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
           <ListBox ItemsSource="{Binding Annotations}" SelectedIndex="{Binding AnnotationIndex, Mode=TwoWay}"
                    ItemHeight="40" Padding="4">

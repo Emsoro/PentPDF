@@ -325,6 +325,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             styledNote->color == 0xFFFFD54F && styledNote->markerShape == 1;
                         g_fixtureNote += L", styles=" +
                             std::to_wstring(highlightStyleOk && noteStyleOk);
+
+                        // Annotation-side fixture: enough rows to overflow the
+                        // panel, so the ScrollViewer must grow a scrollbar.
+                        for (int i = 0; i < 24; ++i) {
+                            select();
+                            g_vm->HighlightSelection();
+                        }
                     }
                 } else {
                     g_fixtureNote = L"pdf fixture loaded but no book";
@@ -361,6 +368,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             };
         }
         RefreshSideOutline();
+        if (HasSwitch(L"--selftest") && g_sideOutline) {
+            // Regression fixture: a directory taller than the panel must expose
+            // a scrollable row range and a scrollbar track.
+            std::vector<wui::OutlineEntry> many;
+            for (int i = 0; i < 40; ++i)
+                many.push_back({L"目录项", 0, static_cast<size_t>(1000 + i)});
+            g_sideOutline->SetEntries(std::move(many));
+            g_sideOutline->ForceLayout(wui::Size{240, 120});
+            const bool outlineScrollable = g_sideOutline->ScrollOffset() == 0.0f &&
+                                           g_sideOutline->RowCount() > 5 &&
+                                           g_sideOutline->ScrollbarTrack().h > 0;
+            g_fixtureNote += L", outlineScroll=" + std::to_wstring(outlineScrollable);
+        }
+        if (HasSwitch(L"--selftest")) {
+            auto* annScroll = dynamic_cast<wui::ScrollViewer*>(root->FindByName("SideAnnotationScroll"));
+            if (annScroll) {
+                annScroll->ForceLayout(wui::Size{240, 120});
+                const bool annotationScrollable = annScroll->MaxScroll() > 0.0f;
+                g_fixtureNote += L", annotationScroll=" +
+                                 std::to_wstring(annotationScrollable);
+            }
+        }
     };
     options.accelerators = {
         {L"Ctrl+O", g_vm->OpenCommand.Get()},
