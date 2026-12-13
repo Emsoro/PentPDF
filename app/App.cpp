@@ -14,6 +14,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <deque>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -25,6 +26,7 @@ namespace {
 std::shared_ptr<pent::ReaderVm> g_vm;
 std::unique_ptr<wui::IFileDialogService> g_dialogs;
 std::wstring g_fixtureNote;
+std::deque<std::wstring> g_pendingFiles;
 wui::Widget* g_root = nullptr;
 wui::OutlineView* g_sideOutline = nullptr;
 std::unique_ptr<wui::IPropertyObserver> g_outlineObserver;
@@ -87,6 +89,28 @@ void LimitInitialWindowSize(sample::HostOptions& options) {
 
 bool HasSwitch(const wchar_t* text) {
     return wcsstr(GetCommandLineW(), text) != nullptr;
+}
+
+// Compare the full suffix including the dot: ".pdf" is four characters, so
+// slicing a fixed five characters would silently reject every PDF.
+bool IsDocumentPath(const std::wstring& path) {
+    const auto endsWith = [&](const wchar_t* suffix) {
+        const size_t n = wcslen(suffix);
+        return path.size() >= n && _wcsicmp(path.c_str() + path.size() - n, suffix) == 0;
+    };
+    return endsWith(L".pdf") || endsWith(L".epub");
+}
+
+// One document per frame keeps a large drop from monopolising the UI thread.
+// Every LoadPath parses a whole PDF/EPUB and builds its caches, so a for-loop
+// over the drop list is exactly the freeze the user sees.
+bool PumpPendingFiles() {
+    if (!g_vm || g_pendingFiles.empty()) return false;
+    const std::wstring path = std::move(g_pendingFiles.front());
+    g_pendingFiles.pop_front();
+    std::wstring error;
+    if (!g_vm->LoadPath(path, error)) g_vm->StatusText.Set(L"Cannot open: " + error);
+    return true;
 }
 
 wui::Color Rgb(uint32_t argb) {
@@ -188,14 +212,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             for (int i = 1; i < argc; ++i) {
                 const std::wstring arg(argv[i]);
                 constexpr const wchar_t* kPrefix = L"--doc=";
-                if (arg.rfind(kPrefix, 0) != 0) continue;
-                std::wstring error;
-                const std::wstring path = arg.substr(6);
-                if (g_vm->LoadPath(path, error)) {
-                    g_fixtureNote = L"opened: " + path;
+                if (arg.rfind(kPrefix, 0) == 0) {
+                    std::wstring error;
+                    const std::wstring path = arg.substr(6);
+                    if (g_vm->LoadPath(path, error)) {
+                        g_fixtureNote = L"opened: " + path;
+                        explicitDoc = true;
+                    }
+                    break;
+                }
+                // Bare arguments are files dropped onto the exe icon. SampleHost
+                // only forwards the first one, so queue all of them here and let
+                // onFrame open them one at a time instead of blocking startup.
+                if (!arg.empty() && arg[0] != L'-' && IsDocumentPath(arg)) {
+                    g_pendingFiles.push_back(arg);
                     explicitDoc = true;
                 }
-                break;
             }
             LocalFree(argv);
         }
@@ -385,6 +417,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         } else {
             g_fixtureNote = L"pdf fixture: NOT FOUND";
         }
+
+        // Lazy drop regression: two queued documents must not both be opened
+        // by one frame pump.
+        if (!fixture.empty()) {
+            const int before = g_vm->TabCount();
+            const int activeBefore = g_vm->TabSelectedIndex.Get();
+            g_pendingFiles.push_back(fixture);
+            g_pendingFiles.push_back(fixture);
+            const bool queued = g_pendingFiles.size() == 2;
+            PumpPendingFiles();
+            const bool onePerFrame = g_vm->TabCount() == before + 1 &&
+                                     g_pendingFiles.size() == 1;
+            PumpPendingFiles();
+            const bool drained = g_vm->TabCount() == before + 2 &&
+                                 g_pendingFiles.empty();
+            g_vm->TabSelectedIndex.Set(activeBefore);
+            g_fixtureNote += L", lazyDrop=" +
+                             std::to_wstring(queued && onePerFrame && drained);
+        }
     }
 
     sample::HostOptions options;
@@ -411,7 +462,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     };
     // Full-text search is deferred until the user pauses; the VM tracks the
     // actual elapsed time so this only fires once per edited query.
-    options.onFrame = [](float) -> bool { return g_vm && g_vm->PumpSearch(); };
+    options.onFrame = [](float) -> bool {
+        bool changed = PumpPendingFiles();
+        if (g_vm && g_vm->PumpSearch()) changed = true;
+        return changed;
+    };
     options.onRootCreated = [](wui::Widget* root) {
         g_root = root;
         g_sideOutline = dynamic_cast<wui::OutlineView*>(root->FindByName("SideOutline"));
@@ -460,33 +515,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         {L"F9", g_vm->ToggleTocCommand.Get()},
     };
 
-    // Drag a PDF/EPUB from Explorer onto the window to open it. Compare the full
-    // suffix including the dot: ".pdf" is four characters, ".epub" five, so
-    // slicing a fixed five characters silently rejected every PDF drop.
-    auto isDocumentPath = [](const std::wstring& path) {
-        auto endsWith = [&](const wchar_t* suffix) {
-            const size_t n = wcslen(suffix);
-            return path.size() >= n && _wcsicmp(path.c_str() + path.size() - n, suffix) == 0;
-        };
-        return endsWith(L".pdf") || endsWith(L".epub");
-    };
-    options.onFilesDropped = [isDocumentPath](const std::vector<std::wstring>& paths) {
+    // Queue Explorer drops and let onFrame open one document per frame. Loading
+    // every dropped PDF/EPUB in this callback is what froze the window.
+    options.onFilesDropped = [](const std::vector<std::wstring>& paths) {
         for (const auto& path : paths) {
-            if (!isDocumentPath(path)) continue;
-            std::wstring error;
-            if (!g_vm->LoadPath(path, error)) g_vm->StatusText.Set(L"Cannot open: " + error);
+            if (IsDocumentPath(path)) g_pendingFiles.push_back(path);
         }
     };
 
-    // Drag a PDF onto the exe icon: the path arrives as a bare argument, which
-    // SampleHost would otherwise mistake for a WAML markup file.
-    options.onLaunchFile = [isDocumentPath](const std::wstring& path) {
-        if (!isDocumentPath(path)) return false;
-        std::wstring error;
-        if (!g_vm->LoadPath(path, error)) {
-            MessageBoxW(nullptr, (L"Cannot open: " + error).c_str(), L"PentPDF", MB_ICONERROR);
-        }
-        return true; // consumed either way: a PDF is never WAML markup
+    // Bare arguments were already queued in wWinMain. Consume the first path so
+    // SampleHost uses the embedded WAML instead of treating a PDF as markup.
+    options.onLaunchFile = [](const std::wstring& path) {
+        return IsDocumentPath(path);
     };
 
     const int code = sample::RunSample(instance, options,
