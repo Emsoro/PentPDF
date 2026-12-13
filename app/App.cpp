@@ -13,6 +13,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -63,6 +64,25 @@ bool TitleBarDragArea(const wui::Point& point) {
     if (!g_root) return true;
     wui::Widget* hit = g_root->HitTest(point);
     return hit == nullptr || !hit->Focusable();
+}
+
+// The host sizes the first window in DIPs. 1440x900 becomes 2880x1800 px on a
+// 200% display, which can swallow the taskbar before any placement is known.
+// Cap the initial DIPs to the primary monitor's work area (Werfs sets the same
+// DPI awareness a moment later; doing it here keeps the measurement honest).
+void LimitInitialWindowSize(sample::HostOptions& options) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &info))
+        return;
+    const UINT dpi = GetDpiForSystem();
+    const float scale = dpi > 0 ? static_cast<float>(dpi) / 96.0f : 1.0f;
+    const float workW = static_cast<float>(info.rcWork.right - info.rcWork.left) / scale;
+    const float workH = static_cast<float>(info.rcWork.bottom - info.rcWork.top) / scale;
+    constexpr float kMarginDip = 48.0f;
+    options.widthDip = std::min(options.widthDip, std::max(320.0f, workW - kMarginDip));
+    options.heightDip = std::min(options.heightDip, std::max(240.0f, workH - kMarginDip));
 }
 
 bool HasSwitch(const wchar_t* text) {
@@ -369,6 +389,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     options.iconResourceId = IDI_APP;
     options.widthDip = 1440.0f;
     options.heightDip = 900.0f;
+    LimitInitialWindowSize(options);
+    // Same directory as settings.json: deleting either file is a supported reset.
+    // SampleHost ignores placementPath in --selftest, so the fixture never
+    // inherits an interactive window's size or maximized flag.
+    if (!pent::SettingsStore::Directory().empty())
+        options.placementPath = pent::SettingsStore::Directory() + L"\\window.placement";
     options.themeProperty = L"IsDark";
     // Page-drawn chrome: the first WAML row is the 38 DIP caption strip.
     options.borderless = true;
