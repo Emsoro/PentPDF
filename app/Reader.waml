@@ -301,7 +301,7 @@
         <Grid ColumnDefinitions="{Binding ColumnSpecs}">
           <TabView Grid.Column="0" Height="34" ItemsSource="{Binding SideTabs}"
                    SelectedIndex="{Binding SideTabIndex, Mode=TwoWay}"
-                   TabStyle="Segmented" Background="CardBackground"
+                   TabStyle="Segmented" ShowAddButton="False" Background="CardBackground"
                    Visibility="{Binding TocVisible, Converter=BoolToVisibility}"/>
 
           <Border Grid.Column="1" BorderBrush="CardBorder" BorderThickness="1,0,0,0">
