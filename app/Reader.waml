@@ -326,7 +326,7 @@
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,8">
           <Grid Width="26" Height="26">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
-                    BorderBrush="CardBorder" BorderThickness="1"/>
+                    BorderThickness="0"/>
             <SvgImage Source="res:svg/408" Width="16" Height="16"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
@@ -335,7 +335,7 @@
           </Grid>
           <Grid Width="26" Height="26">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
-                    BorderBrush="CardBorder" BorderThickness="1"/>
+                    BorderThickness="0"/>
             <SvgImage Source="res:svg/409" Width="16" Height="16"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
@@ -345,7 +345,7 @@
           <Grid Width="26" Height="26"
                 Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
-                    BorderBrush="CardBorder" BorderThickness="1"/>
+                    BorderThickness="0"/>
             <SvgImage Source="res:svg/410" Width="16" Height="16"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
@@ -355,7 +355,7 @@
           <Grid Width="26" Height="26"
                 Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
-                    BorderBrush="CardBorder" BorderThickness="1"/>
+                    BorderThickness="0"/>
             <SvgImage Source="res:svg/411" Width="16" Height="16"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
