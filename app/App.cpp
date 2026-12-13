@@ -225,12 +225,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                     // Full-text search: find a known word in the fixture and step
                     // to the first hit (also exercises search -> page jump).
                     g_vm->SearchText.Set(L"PentPdf");
+                    const bool searchButtonsShown = g_vm->SearchActive.Get();
                     const std::wstring searchCount = g_vm->SearchCountText.Get();
                     g_vm->NextSearchHit();
                     const int searchPage = g_vm->PageIndex.Get();
                     g_vm->SearchText.Set(L"");
+                    const bool searchButtonsHidden = !g_vm->SearchActive.Get();
                     g_fixtureNote += L", search='" + searchCount + L"' page=" +
-                                     std::to_wstring(searchPage);
+                                     std::to_wstring(searchPage) + L", searchButtons=" +
+                                     std::to_wstring(searchButtonsShown && searchButtonsHidden);
 
                     // Exercise annotation storage and the close-confirm flow headlessly.
                     wchar_t tmpDir[MAX_PATH]{};

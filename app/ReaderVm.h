@@ -99,6 +99,7 @@ public:
     wui::ObservableProperty<std::wstring> SelectionText{"SelectionText"};
     wui::ObservableProperty<int> SelectionSeq{"SelectionSeq", 0};
     wui::ObservableProperty<std::wstring> SearchText{"SearchText"};
+    wui::ObservableProperty<bool> SearchActive{"SearchActive", false};
     wui::ObservableProperty<std::wstring> SearchCountText{"SearchCountText"};
     wui::ObservableProperty<int> SearchSeq{"SearchSeq", 0};
 

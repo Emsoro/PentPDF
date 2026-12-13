@@ -52,7 +52,7 @@ ReaderVm::ReaderVm()
     REG(ViewMode); REG(PageIndex); REG(Zoom); REG(ScrollOffset); REG(Tool);
     REG(PanActive); REG(HighlightActive); REG(NoteActive);
     REG(SelectionText); REG(SelectionSeq);
-    REG(SearchText); REG(SearchCountText); REG(SearchSeq);
+    REG(SearchText); REG(SearchActive); REG(SearchCountText); REG(SearchSeq);
     REG(AnnotationIndex); REG(AnnotationChangedSeq); REG(NotePrompt); REG(NoteDialogText);
     REG(NoteDialogOpen); REG(NoteDialogResult);
     REG(CloseRequested); REG(ClosePromptMessage); REG(ClosePromptOpen);
@@ -393,6 +393,7 @@ void ReaderVm::SelectAnnotations() {
 void ReaderVm::RunSearch() {
     auto book = CurrentBook();
     const std::wstring needle = SearchText.Get();
+    SearchActive.Set(!needle.empty());
     if (!book || !book->doc) {
         if (book) {
             book->searchHits.clear();

@@ -188,7 +188,8 @@
             <TextBlock Text="{Binding SearchCountText}" Height="26" FontSize="10"
                        FontWeight="Bold" Foreground="TextSecondary" Padding="0,0,0,2"
                        MinWidth="56" TextAlignment="Center" VerticalAlignment="Center"/>
-            <Grid Width="28" Height="28">
+            <Grid Width="28" Height="28"
+                  Visibility="{Binding SearchActive, Converter=BoolToVisibility}">
               <Border Width="28" Height="28" CornerRadius="6" Background="ControlFill"
                       BorderBrush="CardBorder" BorderThickness="1"/>
               <SvgImage Source="res:svg/412" Width="18" Height="18"
@@ -198,7 +199,8 @@
                       Background="#00000000" BorderThickness="0"
                       Command="{Binding SearchPrevCommand}"/>
             </Grid>
-            <Grid Width="28" Height="28">
+            <Grid Width="28" Height="28"
+                  Visibility="{Binding SearchActive, Converter=BoolToVisibility}">
               <Border Width="28" Height="28" CornerRadius="6" Background="ControlFill"
                       BorderBrush="CardBorder" BorderThickness="1"/>
               <SvgImage Source="res:svg/413" Width="18" Height="18"
