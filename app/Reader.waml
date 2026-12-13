@@ -299,26 +299,23 @@
       <Border Grid.Row="0" Grid.ColumnSpan="2" Height="34" Background="CardBackground"
               BorderBrush="CardBorder" BorderThickness="0,0,0,1">
         <Grid ColumnDefinitions="{Binding ColumnSpecs}">
-          <Grid Grid.Column="0" ColumnDefinitions="*,28"
-                Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
-            <TabView Height="34" ItemsSource="{Binding SideTabs}"
-                     SelectedIndex="{Binding SideTabIndex, Mode=TwoWay}"
-                     TabStyle="Segmented" Background="CardBackground"/>
-            <Button Grid.Column="1" Content="☰" Width="28" Height="28" CornerRadius="6"
-                    Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
-                    HorizontalAlignment="Center" Command="{Binding ToggleTocCommand}"/>
-          </Grid>
-
-          <Button Grid.Column="0" Content="☰" Width="28" Height="28" CornerRadius="6" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
-                  HorizontalAlignment="Center" Command="{Binding ToggleTocCommand}"
-                  Visibility="{Binding TocVisible, Converter=BoolToVisibilityInverted}"/>
+          <TabView Grid.Column="0" Height="34" ItemsSource="{Binding SideTabs}"
+                   SelectedIndex="{Binding SideTabIndex, Mode=TwoWay}"
+                   TabStyle="Segmented" Background="CardBackground"
+                   Visibility="{Binding TocVisible, Converter=BoolToVisibility}"/>
 
           <Border Grid.Column="1" BorderBrush="CardBorder" BorderThickness="1,0,0,0">
-            <TabView Height="34" ItemsSource="{Binding Documents}"
-                     SelectedIndex="{Binding TabSelectedIndex, Mode=TwoWay}"
-                     AddCommand="{Binding OpenCommand}"
-                     CloseRequested="{Binding CloseRequested, Mode=TwoWay}"
-                     Background="CardBackground"/>
+            <Grid ColumnDefinitions="28,*">
+              <Button Grid.Column="0" Content="☰" Width="28" Height="28" CornerRadius="6"
+                      Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Command="{Binding ToggleTocCommand}"/>
+              <TabView Grid.Column="1" Height="34" ItemsSource="{Binding Documents}"
+                       SelectedIndex="{Binding TabSelectedIndex, Mode=TwoWay}"
+                       AddCommand="{Binding OpenCommand}"
+                       CloseRequested="{Binding CloseRequested, Mode=TwoWay}"
+                       Background="CardBackground"/>
+            </Grid>
           </Border>
         </Grid>
       </Border>
@@ -391,14 +388,6 @@
           </ListBox>
         </ScrollViewer>
       </Grid>
-
-      <StackPanel Grid.Row="1" Grid.Column="0" Background="CardBackground"
-                  Visibility="{Binding TocVisible, Converter=BoolToVisibilityInverted}">
-        <Button Content="☰" Width="28" Height="28" CornerRadius="6" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0" Margin="0,6,0,0"
-                HorizontalAlignment="Center" Command="{Binding ToggleTocCommand}"/>
-        <TextBlock Text="目录" FontSize="10" FontWeight="Bold" Foreground="TextSecondary"
-                   HorizontalAlignment="Center" Margin="0,4,0,0"/>
-      </StackPanel>
 
       <!-- ============ 4. document view ============ -->
       <DocumentView Grid.Row="1" Grid.Column="1" Background="AppBackground"

@@ -763,7 +763,7 @@ void ReaderVm::NextPage() {
 void ReaderVm::ToggleToc() {
     const bool visible = !TocVisible.Get();
     TocVisible.Set(visible);
-    ColumnSpecs.Set(visible ? L"268,1*" : L"34,1*");
+    ColumnSpecs.Set(visible ? L"268,1*" : L"0,1*");
 }
 
 void ReaderVm::ExpandAll() {
