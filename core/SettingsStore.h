@@ -28,6 +28,8 @@ public:
 
     int viewMode = 0;
     bool isDark = false;
+    bool tocVisible = true;   // left panel expanded across restarts
+    int sideTabIndex = 0;     // last selected side pane: 0 = outline, 1 = annotations
     std::vector<RecentEntry> recents; // newest first, capped at kMaxRecents
 
     static constexpr size_t kMaxRecents = 20;

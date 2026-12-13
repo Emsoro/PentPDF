@@ -190,7 +190,15 @@ ReaderVm::ReaderVm()
     });
     Watch(Zoom, [this](const wui::Value&) { RefreshStatus(); });
     Watch(TabSelectedIndex, [this](const wui::Value& v) { OnTabSelectedIndex(v); });
-    Watch(SideTabIndex, [this](const wui::Value& v) { OnSideTabIndex(v); });
+    Watch(TocVisible, [this](const wui::Value& v) {
+        settings_.tocVisible = v.flag;
+        settings_.Save();
+    });
+    Watch(SideTabIndex, [this](const wui::Value& v) {
+        OnSideTabIndex(v);
+        settings_.sideTabIndex = static_cast<int>(v.num);
+        settings_.Save();
+    });
     Watch(AnnotationTabText, [this](const wui::Value&) {
         if (sideTabs_ && sideTabs_->Count() >= 2)
             sideTabs_->At(1)->SetTitle(AnnotationTabText.Get());
@@ -202,6 +210,9 @@ ReaderVm::ReaderVm()
     settings_.Load();
     IsDark.Set(settings_.isDark);
     SetViewMode(std::clamp(settings_.viewMode, 0, 2));
+    TocVisible.Set(settings_.tocVisible);
+    ColumnSpecs.Set(settings_.tocVisible ? L"268,1*" : L"0,1*");
+    SideTabIndex.Set(settings_.sideTabIndex);
 
     documents_ = std::make_shared<wui::ObservableList<wui::TabEntryModel>>();
     Documents.Set(std::static_pointer_cast<wui::RefObject>(documents_));

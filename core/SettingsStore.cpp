@@ -61,6 +61,8 @@ bool SettingsStore::Load() {
         auto root = nlohmann::json::parse(bytes);
         viewMode = std::clamp(root.value("viewMode", 0), 0, 2);
         isDark = root.value("isDark", false);
+        tocVisible = root.value("tocVisible", true);
+        sideTabIndex = std::clamp(root.value("sideTabIndex", 0), 0, 1);
         recents.clear();
         if (root.contains("recents") && root["recents"].is_array()) {
             for (const auto& j : root["recents"]) {
@@ -83,6 +85,8 @@ bool SettingsStore::Save() {
     auto root = nlohmann::json::object();
     root["viewMode"] = viewMode;
     root["isDark"] = isDark;
+    root["tocVisible"] = tocVisible;
+    root["sideTabIndex"] = sideTabIndex;
     auto list = nlohmann::json::array();
     for (const auto& e : recents) {
         list.push_back({

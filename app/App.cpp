@@ -254,6 +254,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                     // Settings persistence: page flips and the browse mode must land
                     // in the redirected settings store, and a fresh load must see them.
                     g_vm->SetViewMode(2);
+                    g_vm->TocVisible.Set(false);
+                    g_vm->SideTabIndex.Set(1);
                     const int resumePage = std::min(2, book->doc->PageCount());
                     g_vm->PageIndex.Set(resumePage);
                     {
@@ -263,7 +265,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                               check.recents.front().path == fixture &&
                                               check.recents.front().page == resumePage;
                         const bool modeOk = check.viewMode == 2;
-                        g_fixtureNote += L", settings=" + std::to_wstring(recentOk && modeOk);
+                        const bool sideOk = !check.tocVisible && check.sideTabIndex == 1;
+                        g_fixtureNote += L", settings=" + std::to_wstring(recentOk && modeOk) +
+                                         L", sideState=" + std::to_wstring(sideOk);
                     }
 
                     // EPUB backend: open the fixture, render its first flow page,
