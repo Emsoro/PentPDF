@@ -359,7 +359,7 @@
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
-                    BorderThickness="0" Command="{Binding ExpandAllCommand}"/>
+                    BorderThickness="0" ToolTip="展开全部" Command="{Binding ExpandAllCommand}"/>
           </Grid>
           <Grid Width="26" Height="26"
                 Visibility="{Binding TocTabActive, Converter=BoolToVisibility}">
@@ -369,7 +369,7 @@
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
-                    BorderThickness="0" Command="{Binding CollapseAllCommand}"/>
+                    BorderThickness="0" ToolTip="折叠全部" Command="{Binding CollapseAllCommand}"/>
           </Grid>
           <Grid Width="26" Height="26"
                 Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
@@ -379,7 +379,7 @@
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
-                    BorderThickness="0" Command="{Binding EditNoteCommand}"/>
+                    BorderThickness="0" ToolTip="编辑注释" Command="{Binding EditNoteCommand}"/>
           </Grid>
           <Grid Width="26" Height="26"
                 Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
@@ -389,7 +389,7 @@
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
-                    BorderThickness="0" Command="{Binding DeleteAnnotationCommand}"/>
+                    BorderThickness="0" ToolTip="删除注释" Command="{Binding DeleteAnnotationCommand}"/>
           </Grid>
           <Grid Width="26" Height="26"
                 Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
@@ -399,7 +399,7 @@
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
-                    BorderThickness="0" Command="{Binding ClearAllAnnotationsCommand}"/>
+                    BorderThickness="0" ToolTip="清除所有注释" Command="{Binding ClearAllAnnotationsCommand}"/>
           </Grid>
         </StackPanel>
         <OutlineView x:Name="SideOutline" Grid.Row="1" Margin="4,2"
