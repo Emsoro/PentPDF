@@ -225,7 +225,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                     // Full-text search: find a known word in the fixture and step
                     // to the first hit (also exercises search -> page jump).
                     g_vm->SearchText.Set(L"PentPdf");
+                    const bool searchDebounced = g_vm->SearchCountText.Get().empty();
                     const bool searchButtonsShown = g_vm->SearchActive.Get();
+                    g_vm->CommitSearch();
                     const std::wstring searchCount = g_vm->SearchCountText.Get();
                     g_vm->NextSearchHit();
                     const int searchPage = g_vm->PageIndex.Get();
@@ -233,7 +235,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                     const bool searchButtonsHidden = !g_vm->SearchActive.Get();
                     g_fixtureNote += L", search='" + searchCount + L"' page=" +
                                      std::to_wstring(searchPage) + L", searchButtons=" +
-                                     std::to_wstring(searchButtonsShown && searchButtonsHidden);
+                                     std::to_wstring(searchButtonsShown && searchButtonsHidden) +
+                                     L", searchDebounce=" + std::to_wstring(searchDebounced);
 
                     // Exercise annotation storage and the close-confirm flow headlessly.
                     wchar_t tmpDir[MAX_PATH]{};
@@ -406,6 +409,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     options.paletteProvider = []() -> const wui::ThemePalette* {
         return g_vm && g_vm->IsDark.Get() ? &g_darkPalette : &g_lightPalette;
     };
+    // Full-text search is deferred until the user pauses; the VM tracks the
+    // actual elapsed time so this only fires once per edited query.
+    options.onFrame = [](float) -> bool { return g_vm && g_vm->PumpSearch(); };
     options.onRootCreated = [](wui::Widget* root) {
         g_root = root;
         g_sideOutline = dynamic_cast<wui::OutlineView*>(root->FindByName("SideOutline"));

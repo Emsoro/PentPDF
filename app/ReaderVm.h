@@ -8,6 +8,7 @@
 #include "Mvvm.h"
 #include "SettingsStore.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -51,6 +52,8 @@ public:
     void SelectToc();
     void SelectAnnotations();
     void RunSearch();
+    void CommitSearch();
+    bool PumpSearch();
     void NextSearchHit();
     void PrevSearchHit();
     void CopySelection();
@@ -256,6 +259,7 @@ private:
     void OnCloseResult(const wui::Value& v);
     void OnNoteResult(const wui::Value& v);
     void OnAnnotationSelected(const wui::Value& v);
+    void OnSearchTextChanged();
     void OnTabSelectedIndex(const wui::Value& v);
     void OnSideTabIndex(const wui::Value& v);
     void OnPageNumberText(const wui::Value& v);
@@ -281,6 +285,8 @@ private:
     int editingNoteIndex_ = -1; // >= 0 while the note dialog edits an existing annotation
     bool busy_ = false;
     bool styleBusy_ = false;
+    bool searchPending_ = false;
+    std::chrono::steady_clock::time_point searchChangedAt_{};
 
     // Active pen styles. Kept as plain values so no extra ValueCodec is needed;
     // ApplyBookStyles() pushes them into every newly activated Book.

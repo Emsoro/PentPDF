@@ -134,7 +134,7 @@ ReaderVm::ReaderVm()
 
     Watch(TocSelected, [this](const wui::Value& v) { OnTocSelected(v); });
     Watch(SelectionSeq, [this](const wui::Value& v) { OnSelectionChanged(v); });
-    Watch(SearchText, [this](const wui::Value&) { RunSearch(); });
+    Watch(SearchText, [this](const wui::Value&) { OnSearchTextChanged(); });
     Watch(CloseRequested, [this](const wui::Value& v) { OnCloseRequested(v); });
     Watch(ClosePromptResult, [this](const wui::Value& v) { OnCloseResult(v); });
     Watch(NoteDialogResult, [this](const wui::Value& v) { OnNoteResult(v); });
@@ -390,9 +390,39 @@ void ReaderVm::SelectAnnotations() {
     AnnotTabActive.Set(true);
 }
 
+// Editing the query only drops stale highlights and arms a debounced search.
+// SearchAll() + QuadsForRange() over a whole document is too costly to run on
+// every keystroke, so the real work is deferred to PumpSearch/CommitSearch.
+void ReaderVm::OnSearchTextChanged() {
+    if (auto book = CurrentBook()) {
+        book->searchHits.clear();
+        book->searchMarks.clear();
+        book->activeSearchHit = -1;
+    }
+    const std::wstring text = SearchText.Get();
+    SearchActive.Set(!text.empty());
+    SearchCountText.Set(L"");
+    SearchSeq.Set(SearchSeq.Get() + 1);
+    searchPending_ = true;
+    searchChangedAt_ = std::chrono::steady_clock::now();
+}
+
+void ReaderVm::CommitSearch() {
+    if (searchPending_) RunSearch();
+}
+
+bool ReaderVm::PumpSearch() {
+    if (!searchPending_) return false;
+    if (std::chrono::steady_clock::now() - searchChangedAt_ < std::chrono::milliseconds(400))
+        return false;
+    RunSearch();
+    return true;
+}
+
 void ReaderVm::RunSearch() {
     auto book = CurrentBook();
     const std::wstring needle = SearchText.Get();
+    searchPending_ = false;
     SearchActive.Set(!needle.empty());
     if (!book || !book->doc) {
         if (book) {
@@ -426,6 +456,7 @@ void ReaderVm::RunSearch() {
 }
 
 void ReaderVm::NextSearchHit() {
+    CommitSearch();
     auto book = CurrentBook();
     if (!book || book->searchHits.empty()) return;
     const int n = static_cast<int>(book->searchHits.size());
@@ -436,6 +467,7 @@ void ReaderVm::NextSearchHit() {
 }
 
 void ReaderVm::PrevSearchHit() {
+    CommitSearch();
     auto book = CurrentBook();
     if (!book || book->searchHits.empty()) return;
     const int n = static_cast<int>(book->searchHits.size());
