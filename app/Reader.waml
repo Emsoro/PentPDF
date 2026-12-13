@@ -188,12 +188,12 @@
             <TextBlock Text="{Binding SearchCountText}" Height="26" FontSize="10"
                        FontWeight="Bold" Foreground="TextSecondary" Padding="0,0,0,2"
                        MinWidth="56" TextAlignment="Center" VerticalAlignment="Center"/>
-            <Button Content="‹" Width="24" Height="24" CornerRadius="6" FontSize="14"
+            <Button Content="←" Width="28" Height="28" CornerRadius="6" FontSize="18"
                     Style="{StaticResource FocuslessIcon}" Padding="0"
                     Background="ControlFill" Foreground="TextPrimary"
                     BorderBrush="CardBorder" BorderThickness="1"
                     Command="{Binding SearchPrevCommand}"/>
-            <Button Content="›" Width="24" Height="24" CornerRadius="6" FontSize="14"
+            <Button Content="→" Width="28" Height="28" CornerRadius="6" FontSize="18"
                     Style="{StaticResource FocuslessIcon}" Padding="0"
                     Background="ControlFill" Foreground="TextPrimary"
                     BorderBrush="CardBorder" BorderThickness="1"
@@ -327,7 +327,7 @@
       <Grid Grid.Row="1" Grid.Column="0" RowDefinitions="Auto,*" Background="CardBackground"
             WheelTarget="SideOutline|SideAnnotationScroll"
             Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
-        <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,8"
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,2"
                     WheelTarget="SideOutline|SideAnnotationScroll">
           <Grid Width="26" Height="26">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
