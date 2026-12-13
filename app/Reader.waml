@@ -5,6 +5,11 @@
 <Page Background="AppBackground" Padding="0">
   <Grid RowDefinitions="38,Auto,*" RowSpacing="0">
 
+    <!-- Compact icon buttons stay keyboard-activatable but do not keep a focus ring. -->
+    <Style x:Key="FocuslessIcon" TargetType="Button">
+      <Setter Property="FocusVisual" Value="False"/>
+    </Style>
+
     <!-- ============ 1. page-drawn title bar ============ -->
     <Grid Grid.Row="0" Background="CardBackground" ColumnDefinitions="*,Auto">
       <StackPanel Orientation="Horizontal" Spacing="8" Padding="14,0,0,0"
@@ -123,6 +128,7 @@
               <SvgImage Source="res:svg/401" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
+                      Style="{StaticResource FocuslessIcon}"
                       Background="#00000000" BorderThickness="0"
                       Command="{Binding ZoomOutCommand}"/>
             </Grid>
@@ -133,6 +139,7 @@
               <SvgImage Source="res:svg/402" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
+                      Style="{StaticResource FocuslessIcon}"
                       Background="#00000000" BorderThickness="0"
                       Command="{Binding ZoomInCommand}"/>
             </Grid>
@@ -143,6 +150,7 @@
               <SvgImage Source="res:svg/403" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
+                      Style="{StaticResource FocuslessIcon}"
                       Background="#00000000" BorderThickness="0"
                       Command="{Binding PrevPageCommand}"/>
             </Grid>
@@ -165,6 +173,7 @@
               <SvgImage Source="res:svg/404" Width="12" Height="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
+                      Style="{StaticResource FocuslessIcon}"
                       Background="#00000000" BorderThickness="0"
                       Command="{Binding NextPageCommand}"/>
             </Grid>
@@ -180,12 +189,12 @@
                        FontWeight="Bold" Foreground="TextSecondary" Padding="0,0,0,2"
                        MinWidth="56" TextAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="‹" Width="24" Height="24" CornerRadius="6" FontSize="14"
-                    Padding="0"
+                    Style="{StaticResource FocuslessIcon}" Padding="0"
                     Background="ControlFill" Foreground="TextPrimary"
                     BorderBrush="CardBorder" BorderThickness="1"
                     Command="{Binding SearchPrevCommand}"/>
             <Button Content="›" Width="24" Height="24" CornerRadius="6" FontSize="14"
-                    Padding="0"
+                    Style="{StaticResource FocuslessIcon}" Padding="0"
                     Background="ControlFill" Foreground="TextPrimary"
                     BorderBrush="CardBorder" BorderThickness="1"
                     Command="{Binding SearchNextCommand}"/>
@@ -318,16 +327,44 @@
       <Grid Grid.Row="1" Grid.Column="0" RowDefinitions="Auto,*" Background="CardBackground"
             Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,8">
-          <Button Content="展开全部" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
-                  Command="{Binding ExpandAllCommand}"/>
-          <Button Content="收缩全部" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
-                  Command="{Binding CollapseAllCommand}"/>
-          <Button Content="编辑笔记" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
-                  Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}"
-                  Command="{Binding EditNoteCommand}"/>
-          <Button Content="删除所选" Height="26" CornerRadius="6" FontSize="10" Background="CardBackground" Foreground="TextPrimary" BorderBrush="CardBorder" BorderThickness="1"
-                  Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}"
-                  Command="{Binding DeleteAnnotationCommand}"/>
+          <Grid Width="26" Height="26">
+            <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
+                    BorderBrush="CardBorder" BorderThickness="1"/>
+            <SvgImage Source="res:svg/408" Width="12" Height="12"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Button Content="" Width="26" Height="26" CornerRadius="6"
+                    Style="{StaticResource FocuslessIcon}" Background="#00000000"
+                    BorderThickness="0" Command="{Binding ExpandAllCommand}"/>
+          </Grid>
+          <Grid Width="26" Height="26">
+            <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
+                    BorderBrush="CardBorder" BorderThickness="1"/>
+            <SvgImage Source="res:svg/409" Width="12" Height="12"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Button Content="" Width="26" Height="26" CornerRadius="6"
+                    Style="{StaticResource FocuslessIcon}" Background="#00000000"
+                    BorderThickness="0" Command="{Binding CollapseAllCommand}"/>
+          </Grid>
+          <Grid Width="26" Height="26"
+                Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
+            <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
+                    BorderBrush="CardBorder" BorderThickness="1"/>
+            <SvgImage Source="res:svg/410" Width="12" Height="12"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Button Content="" Width="26" Height="26" CornerRadius="6"
+                    Style="{StaticResource FocuslessIcon}" Background="#00000000"
+                    BorderThickness="0" Command="{Binding EditNoteCommand}"/>
+          </Grid>
+          <Grid Width="26" Height="26"
+                Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
+            <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
+                    BorderBrush="CardBorder" BorderThickness="1"/>
+            <SvgImage Source="res:svg/411" Width="12" Height="12"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Button Content="" Width="26" Height="26" CornerRadius="6"
+                    Style="{StaticResource FocuslessIcon}" Background="#00000000"
+                    BorderThickness="0" Command="{Binding DeleteAnnotationCommand}"/>
+          </Grid>
         </StackPanel>
         <OutlineView x:Name="SideOutline" Grid.Row="1" Margin="4,2"
                      ItemHeight="24" Indent="14" FontSize="11"

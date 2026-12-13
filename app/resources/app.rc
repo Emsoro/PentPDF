@@ -11,6 +11,10 @@ IDR_SVG_PAGE_NEXT SVG  "icons/page_next.svg"
 IDR_SVG_PEN_FINE  SVG  "icons/pen_tip_fine.svg"
 IDR_SVG_PEN_MEDIUM SVG "icons/pen_tip_medium.svg"
 IDR_SVG_PEN_BOLD  SVG  "icons/pen_tip_bold.svg"
+IDR_SVG_EXPAND_ALL  SVG "icons/expand_all.svg"
+IDR_SVG_COLLAPSE_ALL SVG "icons/collapse_all.svg"
+IDR_SVG_EDIT_NOTE SVG "icons/edit_note.svg"
+IDR_SVG_DELETE SVG "icons/delete.svg"
 
 1 VERSIONINFO
  FILEVERSION    WUI_VERSION_COMMA
