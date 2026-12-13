@@ -421,7 +421,7 @@
       </Grid>
 
       <!-- ============ 4. document view ============ -->
-      <DocumentView Grid.Row="1" Grid.Column="1" Background="AppBackground"
+      <DocumentView x:Name="ReaderView" Grid.Row="1" Grid.Column="1" Background="AppBackground"
                     Book="{Binding Book}"
                     PageIndex="{Binding PageIndex, Mode=TwoWay}"
                     Zoom="{Binding Zoom, Mode=TwoWay}"

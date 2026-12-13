@@ -52,6 +52,7 @@ private:
     // the current reading position through the new pagination.
     void SyncViewport();
     void ApplyZoom(float zoom);
+    void ScrollToPage(int page);
     void ScrollBy(float delta);
     void UpdatePageFromScroll();
     int PageStep() const;

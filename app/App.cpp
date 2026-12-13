@@ -29,6 +29,7 @@ std::wstring g_fixtureNote;
 std::deque<std::wstring> g_pendingFiles;
 wui::Widget* g_root = nullptr;
 wui::OutlineView* g_sideOutline = nullptr;
+pent::DocumentView* g_readerView = nullptr;
 std::unique_ptr<wui::IPropertyObserver> g_outlineObserver;
 
 class PropertyRelay final : public wui::IPropertyObserver {
@@ -508,6 +509,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     };
     options.onRootCreated = [](wui::Widget* root) {
         g_root = root;
+        g_readerView = dynamic_cast<pent::DocumentView*>(root->FindByName("ReaderView"));
         g_sideOutline = dynamic_cast<wui::OutlineView*>(root->FindByName("SideOutline"));
         if (g_sideOutline) {
             g_sideOutline->OnJump = [](size_t line) {
@@ -536,6 +538,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 const bool annotationScrollable = annScroll->MaxScroll() > 0.0f;
                 g_fixtureNote += L", annotationScroll=" +
                                  std::to_wstring(annotationScrollable);
+            }
+            // Restore order: PageIndex is bound before ViewMode. A remembered page
+            // must still scroll the viewport once continuous mode arrives.
+            if (g_readerView && g_vm && g_vm->TabCount() > 1) {
+                const int previousTab = g_vm->TabSelectedIndex.Get();
+                root->ForceLayout(wui::Size{800, 480}); // page boxes must exist
+                g_vm->TabSelectedIndex.Set(2); // the EPUB fixture has two pages
+                root->ForceLayout(wui::Size{800, 480});
+                g_vm->ViewMode.Set(0);
+                g_vm->Zoom.Set(4.0); // make page 2 worth scrolling to
+                g_vm->PageIndex.Set(2);
+                g_vm->ViewMode.Set(2); // same order as a restored session
+                root->ForceLayout(wui::Size{800, 480});
+                g_fixtureNote += L", pageResumeScroll=" +
+                                 std::to_wstring(g_vm->ScrollOffset.Get() > 0.0);
+                g_vm->TabSelectedIndex.Set(previousTab);
             }
         }
     };
@@ -591,6 +609,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
     g_root = nullptr;
     g_sideOutline = nullptr;
+    g_readerView = nullptr;
     sample::Shutdown();
     // FPDF_DestroyLibrary is intentionally NOT called: pdfium's own static
     // destructors run after it and touch globals it already freed (read at

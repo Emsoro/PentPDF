@@ -135,6 +135,19 @@ void DocumentView::PublishScroll() {
     writing_ = false;
 }
 
+// Bring a page into view in continuous mode. Book/mode binding changes reset the
+// scroll offset; on startup ViewMode is bound AFTER PageIndex, so without this a
+// restored book showed its remembered page number while the viewport sat at page 1.
+void DocumentView::ScrollToPage(int page) {
+    if (Mode() != 2) return;
+    Layout();
+    const PageBox* box = BoxFor(page);
+    if (!box) return;
+    scroll_ += box->rect.y - bounds_.y - (IsFlowDoc() ? 0.0f : kPad);
+    PublishScroll();
+    Layout();
+}
+
 void DocumentView::ScrollBy(float delta) {
     scroll_ += delta;
     wheelAccum_ = 0;
@@ -337,6 +350,9 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
     if (pendingFitWidth_ && Mode() == 2 && !IsFlowDoc()) {
         pendingFitWidth_ = false;
         ApplyZoom(FitWidthZoom());
+        // The first layout may have run before the ViewMode binding synced, so the
+        // mode-change re-anchor above had no boxes yet. Finish it here.
+        ScrollToPage(page_);
     }
     const wui::Color bg = Get<wui::Color>(slotBackground_);
     ctx.FillRect(bounds_, bg.a > 0 ? wui::ResolveColor(bg, palette)
@@ -809,15 +825,7 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
         wheelAccum_ = 0;
         // TOC / page-number / search jumps must scroll to the page in continuous
         // mode, otherwise the view stays where it was and the click looks dead.
-        if (Mode() == 2) {
-            Layout();
-            const PageBox* box = BoxFor(page_);
-            if (box) {
-                scroll_ += box->rect.y - bounds_.y - (IsFlowDoc() ? 0.0f : kPad);
-                PublishScroll();
-                Layout();
-            }
-        }
+        ScrollToPage(page_);
         Invalidate(wui::AffectsRender);
     } else if (slot == slotZoom_) {
         const float nz = static_cast<float>(value.num) > 0.05f ? static_cast<float>(value.num) : 1.0f;
@@ -854,6 +862,12 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
         if (!IsFlowDoc()) {
             if (slot == slotMode_ || slot == slotBook_) pendingFitWidth_ = true;
             if (slot == slotMode_ && static_cast<int>(value.num) == 2) ApplyZoom(FitWidthZoom());
+        }
+        // The reset above would otherwise undo the page jump that arrived earlier
+        // in the binding order (PageIndex before ViewMode on a restored session).
+        if (slot != slotTool_ && Mode() == 2) {
+            const int boundPage = Get<int>(slotPage_);
+            ScrollToPage(boundPage > 0 ? boundPage : page_);
         }
         if (slot == slotBook_ && AsBook(value.ref)) SetFocused(true);
         Invalidate(wui::AffectsMeasure | wui::AffectsRender);
