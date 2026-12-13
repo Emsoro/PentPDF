@@ -271,11 +271,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                      std::to_wstring(searchButtonsShown && searchButtonsHidden) +
                                      L", searchDebounce=" + std::to_wstring(searchDebounced);
 
-                    // Exercise annotation storage and the close-confirm flow headlessly.
+                    // Exercise annotation auto-save, clear-all and close-confirm headlessly.
                     wchar_t tmpDir[MAX_PATH]{};
                     GetTempPathW(MAX_PATH, tmpDir);
                     const std::wstring sidecar = std::wstring(tmpDir) + L"pentpdf_selftest.json";
+                    DeleteFileW(sidecar.c_str());
                     book->annotations->SetSidecar(sidecar);
+                    auto persistedCount = [&] {
+                        auto probe = std::make_shared<pent::AnnotationStore>();
+                        probe->SetSidecar(sidecar);
+                        probe->Load();
+                        return probe->Count();
+                    };
                     auto select = [&] {
                         book->selection.page = 1;
                         book->selection.start = 0;
@@ -284,25 +291,61 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                         book->selection.text = book->doc->TextForRange(1, 0, 7);
                     };
                     select(); g_vm->HighlightSelection();
-                    const bool dirtyAfterAdd = g_vm->IsDirty.Get();
-                    g_vm->SaveAnnotations();
-                    book->annotations->Load(); // round-trip through JSON
-                    const int savedCount = book->annotations->Count();
-                    select(); g_vm->HighlightSelection();
+                    const int savedCount = persistedCount();
+                    const bool highlightAutoSaved = !g_vm->IsDirty.Get() &&
+                                                    !book->annotations->IsDirty() &&
+                                                    savedCount == 1;
+                    book->annotations->Load();
+
+                    // An ink stroke is committed by DocumentView, which bumps
+                    // AnnotationChangedSeq after adding it to the store.
+                    auto ink = std::make_shared<pent::Annotation>(pent::AnnotationStore::NewId());
+                    ink->kind = pent::AnnotationKind::Ink;
+                    ink->format = book->doc->Format();
+                    ink->fileKey = g_vm->ActivePath.Get();
+                    ink->page = 1;
+                    ink->points.push_back({1.0f, 1.0f});
+                    ink->points.push_back({9.0f, 9.0f});
+                    ink->strokeWidth = 2.2f;
+                    ink->color = 0xFF2563EB;
+                    ink->createdAt = L"selftest";
+                    book->annotations->Add(ink);
+                    g_vm->AnnotationChangedSeq.Set(g_vm->AnnotationChangedSeq.Get() + 1);
+                    const bool inkAutoSaved = !g_vm->IsDirty.Get() && persistedCount() == 2;
+                    book->annotations->Load();
+
+                    // Force a stale store without a command so the close-confirm
+                    // path still has unsaved data to report.
+                    auto pending = std::make_shared<pent::Annotation>(pent::AnnotationStore::NewId());
+                    pending->kind = pent::AnnotationKind::Note;
+                    pending->page = 1;
+                    pending->note = L"unsaved";
+                    book->annotations->Add(pending);
                     g_vm->RequestClose();
                     const bool promptShown = g_vm->ClosePromptOpen.Get();
                     g_vm->ClosePromptResult.Set(0); // Cancel: document must survive
                     const bool survived = g_vm->Book.Get() != nullptr;
+                    book->annotations->Load(); // discard the forced change
+
                     select(); g_vm->AddNote();
                     g_vm->NoteDialogText.Set(L"selftest note");
                     g_vm->NoteDialogResult.Set(1); // Save
                     const int afterNote = book->annotations->Count();
+                    const bool noteAutoSaved = !g_vm->IsDirty.Get() &&
+                                               persistedCount() == afterNote;
+
+                    g_vm->ClearAllAnnotations();
+                    const bool clearAll = book->annotations->Count() == 0 &&
+                                          persistedCount() == 0 && !g_vm->IsDirty.Get();
                     DeleteFileW(sidecar.c_str());
-                    g_fixtureNote += L", annotate=" + std::to_wstring(dirtyAfterAdd) +
+                    g_fixtureNote += L", annotate=" + std::to_wstring(highlightAutoSaved) +
                                      L"/" + std::to_wstring(savedCount) +
+                                     L", inkAutoSave=" + std::to_wstring(inkAutoSaved) +
                                      L", closePrompt=" + std::to_wstring(promptShown) +
                                      L"/" + std::to_wstring(survived) +
-                                     L", notes=" + std::to_wstring(afterNote);
+                                     L", notes=" + std::to_wstring(afterNote) +
+                                     L", noteAutoSave=" + std::to_wstring(noteAutoSaved) +
+                                     L", clearAll=" + std::to_wstring(clearAll);
 
                     // Multi-document tabs: open a second document, then switch back.
                     std::wstring tabError;

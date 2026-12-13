@@ -22,6 +22,7 @@ public:
 
     std::shared_ptr<Annotation> Add(std::shared_ptr<Annotation> a);
     void RemoveAt(int index);
+    void Clear();
     void SetNote(int index, const std::wstring& note);
     std::shared_ptr<Annotation> At(int index) const;
     int Count() const;

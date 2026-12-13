@@ -155,6 +155,12 @@ void AnnotationStore::RemoveAt(int index) {
     dirty_ = true;
 }
 
+void AnnotationStore::Clear() {
+    if (list_->Count() == 0) return;
+    list_->Clear();
+    dirty_ = true;
+}
+
 void AnnotationStore::SetNote(int index, const std::wstring& note) {
     auto a = At(index);
     if (!a) return;

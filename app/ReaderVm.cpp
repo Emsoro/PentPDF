@@ -85,7 +85,7 @@ ReaderVm::ReaderVm()
     REG(CopyCommand); REG(HighlightCommand); REG(AddNoteCommand);
     REG(EditNoteCommand);
     REG(NoteSaveCommand); REG(NoteCancelCommand);
-    REG(DeleteAnnotationCommand); REG(ThemeCommand);
+    REG(DeleteAnnotationCommand); REG(ClearAllAnnotationsCommand); REG(ThemeCommand);
     REG(MinimizeCommand); REG(MaximizeCommand); REG(CloseWindowCommand);
     REG(SelectToolCommand); REG(PanToolCommand); REG(HighlightToolCommand); REG(NoteToolCommand); REG(InkToolCommand);
     REG(SelectTocCommand); REG(SelectAnnotationsCommand);
@@ -114,6 +114,7 @@ ReaderVm::ReaderVm()
     BindCommand("NoteSave", NoteSaveCommand, [this] { NoteDialogResult.Set(1); });
     BindCommand("NoteCancel", NoteCancelCommand, [this] { NoteDialogResult.Set(0); });
     BindCommand("DeleteAnnotation", DeleteAnnotationCommand, [this] { DeleteAnnotation(); });
+    BindCommand("ClearAllAnnotations", ClearAllAnnotationsCommand, [this] { ClearAllAnnotations(); });
     BindCommand("Theme", ThemeCommand, [this] { ToggleTheme(); });
     BindCommand("MinimizeWindow", MinimizeCommand, [] {
         if (HWND hwnd = GetActiveWindow()) ShowWindow(hwnd, SW_MINIMIZE);
@@ -181,9 +182,9 @@ ReaderVm::ReaderVm()
 
     Watch(AnnotationChangedSeq, [this](const wui::Value& v) {
         // The DocumentView commits ink strokes itself; bump = new annotation.
+        // Annotations are saved automatically, including freehand ink.
         if (switching_ || static_cast<int>(v.num) <= 0) return;
-        IsDirty.Set(true);
-        RefreshStatus();
+        SaveAnnotations();
     });
     Watch(PageIndex, [this](const wui::Value&) {
         if (!switching_) {
@@ -747,8 +748,13 @@ void ReaderVm::SaveAnnotations() {
     if (!book || !book->annotations) return;
     if (book->annotations->Save()) {
         IsDirty.Set(false);
+        if (activeTab_ >= 0 && activeTab_ < static_cast<int>(states_.size()))
+            states_[activeTab_]->dirty = false;
         RefreshStatus();
     } else {
+        IsDirty.Set(true);
+        if (activeTab_ >= 0 && activeTab_ < static_cast<int>(states_.size()))
+            states_[activeTab_]->dirty = true;
         StatusText.Set(L"Could not save annotations next to the document.");
     }
 }
@@ -1020,8 +1026,7 @@ void ReaderVm::HighlightSelection() {
     a->createdAt = Stamp();
     book->annotations->Add(a);
     book->selection.Clear();
-    IsDirty.Set(true);
-    RefreshStatus();
+    SaveAnnotations();
 }
 
 void ReaderVm::AddNote() {
@@ -1071,7 +1076,7 @@ void ReaderVm::OnNoteResult(const wui::Value& v) {
         if (editingNoteIndex_ >= 0) { // dialog edited an existing note
             if (book && book->annotations) {
                 book->annotations->SetNote(editingNoteIndex_, NoteDialogText.Get());
-                RefreshStatus();
+                SaveAnnotations();
             }
         } else if (book && book->annotations && !pendingNote_.Empty()) {
             auto a = std::make_shared<Annotation>(AnnotationStore::NewId());
@@ -1087,8 +1092,7 @@ void ReaderVm::OnNoteResult(const wui::Value& v) {
             a->createdAt = Stamp();
             book->annotations->Add(a);
             book->selection.Clear();
-            IsDirty.Set(true);
-            RefreshStatus();
+            SaveAnnotations();
         }
     }
     pendingNote_.Clear();
@@ -1125,9 +1129,16 @@ void ReaderVm::DeleteAnnotation() {
     const int index = AnnotationIndex.Get();
     if (!book || !book->annotations || index < 0) return;
     book->annotations->RemoveAt(index);
-    IsDirty.Set(true);
     AnnotationIndex.Set(-1);
-    RefreshStatus();
+    SaveAnnotations();
+}
+
+void ReaderVm::ClearAllAnnotations() {
+    auto book = CurrentBook();
+    if (!book || !book->annotations || book->annotations->Count() == 0) return;
+    book->annotations->Clear();
+    AnnotationIndex.Set(-1);
+    SaveAnnotations();
 }
 
 void ReaderVm::OnAnnotationSelected(const wui::Value& v) {

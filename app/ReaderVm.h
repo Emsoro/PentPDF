@@ -61,6 +61,7 @@ public:
     void AddNote();
     void EditNote();
     void DeleteAnnotation();
+    void ClearAllAnnotations();
     void RequestClose();
     void RequestCloseOthers();
     void RequestCloseAll();
@@ -209,6 +210,7 @@ public:
     wui::ObservableProperty<wui::RefPtr> NoteSaveCommand{"NoteSaveCommand"};
     wui::ObservableProperty<wui::RefPtr> NoteCancelCommand{"NoteCancelCommand"};
     wui::ObservableProperty<wui::RefPtr> DeleteAnnotationCommand{"DeleteAnnotationCommand"};
+    wui::ObservableProperty<wui::RefPtr> ClearAllAnnotationsCommand{"ClearAllAnnotationsCommand"};
     wui::ObservableProperty<wui::RefPtr> ThemeCommand{"ThemeCommand"};
     wui::ObservableProperty<wui::RefPtr> MinimizeCommand{"MinimizeCommand"};
     wui::ObservableProperty<wui::RefPtr> MaximizeCommand{"MaximizeCommand"};

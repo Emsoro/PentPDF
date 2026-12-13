@@ -43,8 +43,6 @@
           <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
             <Button Content="▤ 打开" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
                     Command="{Binding OpenCommand}"/>
-            <Button Content="▥ 保存" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
-                    Command="{Binding SaveAnnotationsCommand}"/>
             <Border Width="1" Height="22" Background="CardBorder" Margin="5,0"/>
 
             <Grid Height="28" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto">
@@ -392,6 +390,16 @@
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
                     BorderThickness="0" Command="{Binding DeleteAnnotationCommand}"/>
+          </Grid>
+          <Grid Width="26" Height="26"
+                Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
+            <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
+                    BorderThickness="0"/>
+            <SvgImage Source="res:svg/416" Width="16" Height="16"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Button Content="" Width="26" Height="26" CornerRadius="6"
+                    Style="{StaticResource FocuslessIcon}" Background="#00000000"
+                    BorderThickness="0" Command="{Binding ClearAllAnnotationsCommand}"/>
           </Grid>
         </StackPanel>
         <OutlineView x:Name="SideOutline" Grid.Row="1" Margin="4,2"
