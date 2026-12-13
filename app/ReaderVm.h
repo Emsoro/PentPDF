@@ -66,6 +66,9 @@ public:
 
     // Test-friendly entry point: no dialog, no OS dependencies beyond PDFium.
     bool LoadPath(const std::wstring& path, std::wstring& error);
+    // Startup session restore: reopen the most recent document that still exists.
+    // Returns false when there is no usable recent entry.
+    bool RestoreLastSession();
     int AnnotationCount() const;
     int TabCount() const;
 

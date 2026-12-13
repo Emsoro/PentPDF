@@ -188,7 +188,10 @@ ReaderVm::ReaderVm()
         }
         RefreshStatus();
     });
-    Watch(Zoom, [this](const wui::Value&) { RefreshStatus(); });
+    Watch(Zoom, [this](const wui::Value&) {
+        if (!switching_) SaveReadingPosition();
+        RefreshStatus();
+    });
     Watch(TabSelectedIndex, [this](const wui::Value& v) { OnTabSelectedIndex(v); });
     Watch(TocVisible, [this](const wui::Value& v) {
         settings_.tocVisible = v.flag;
@@ -539,6 +542,17 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     settings_.TouchRecent(path, resumePage, resumeZoom);
     settings_.Save();
     return true;
+}
+
+bool ReaderVm::RestoreLastSession() {
+    if (!states_.empty()) return false;
+    // Recents are newest first. Skip entries whose file was moved or deleted
+    // instead of leaving the reader on an empty page with a stale tab title.
+    for (const auto& recent : settings_.recents) {
+        std::wstring error;
+        if (LoadPath(recent.path, error)) return true;
+    }
+    return false;
 }
 
 void ReaderVm::RefreshStatus() {

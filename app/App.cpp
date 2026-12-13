@@ -160,6 +160,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     // Optional direct open: PentPdf.exe --doc=<file.pdf>. A switch form is
     // required because SampleHost treats any bare argument as a WAML path.
+    bool explicitDoc = false;
     {
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -172,12 +173,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 const std::wstring path = arg.substr(6);
                 if (g_vm->LoadPath(path, error)) {
                     g_fixtureNote = L"opened: " + path;
+                    explicitDoc = true;
                 }
                 break;
             }
             LocalFree(argv);
         }
     }
+
+    // Default launch resumes the last session. An explicit --doc and the
+    // selftest both open their own fixture, so they must not get a second tab.
+    if (!explicitDoc && !HasSwitch(L"--selftest")) g_vm->RestoreLastSession();
 
     if (HasSwitch(L"--selftest")) {
         std::wstring fixture = FindFixture(L"sample.pdf");
@@ -268,6 +274,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                         const bool sideOk = !check.tocVisible && check.sideTabIndex == 1;
                         g_fixtureNote += L", settings=" + std::to_wstring(recentOk && modeOk) +
                                          L", sideState=" + std::to_wstring(sideOk);
+                    }
+
+                    // Session restore: a fresh VM must reopen the last document
+                    // with its page, browse mode and side panel state intact.
+                    {
+                        pent::ReaderVm resumed;
+                        const bool resumeOk = resumed.RestoreLastSession() &&
+                            resumed.ActivePath.Get() == fixture &&
+                            resumed.PageIndex.Get() == resumePage &&
+                            resumed.ViewMode.Get() == 2 &&
+                            resumed.SideTabIndex.Get() == 1 &&
+                            !resumed.TocVisible.Get();
+                        g_fixtureNote += L", resume=" + std::to_wstring(resumeOk);
                     }
 
                     // EPUB backend: open the fixture, render its first flow page,
