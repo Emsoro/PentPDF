@@ -17,6 +17,8 @@ IDR_SVG_EDIT_NOTE SVG "icons/edit_note.svg"
 IDR_SVG_DELETE SVG "icons/delete.svg"
 IDR_SVG_SEARCH_PREV SVG "icons/search_prev.svg"
 IDR_SVG_SEARCH_NEXT SVG "icons/search_next.svg"
+IDR_SVG_SIDEBAR_CLOSED SVG "icons/sidebar_closed.svg"
+IDR_SVG_SIDEBAR_OPEN SVG "icons/sidebar_open.svg"
 
 1 VERSIONINFO
  FILEVERSION    WUI_VERSION_COMMA
