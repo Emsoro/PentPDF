@@ -395,6 +395,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                          std::to_wstring(closedTabOmitted);
                     }
 
+                    // Right-click bulk closes act on the selected tab and must not
+                    // leave the session pointing at removed documents.
+                    if (!epub.empty()) {
+                        pent::ReaderVm batch;
+                        std::wstring firstError;
+                        std::wstring secondError;
+                        std::wstring thirdError;
+                        batch.LoadPath(fixture, firstError);
+                        batch.LoadPath(epub, secondError);
+                        batch.LoadPath(fixture, thirdError);
+                        batch.TabSelectedIndex.Set(1); // right-click selects the EPUB tab
+                        batch.RequestCloseOthers();
+                        const bool othersOk = batch.TabCount() == 1 &&
+                                              batch.ActivePath.Get() == epub;
+                        batch.RequestCloseAll();
+                        const bool allOk = batch.TabCount() == 0;
+                        const bool commandsBound = batch.CloseOthersCommand.Get() != nullptr &&
+                                                   batch.CloseAllCommand.Get() != nullptr;
+                        g_fixtureNote += L", bulkClose=" +
+                                         std::to_wstring(othersOk && allOk && commandsBound);
+                    }
+
                     // Second-toolbar-row styles must reach newly created annotations.
                     g_vm->TabSelectedIndex.Set(0);
                     auto styleBook = pent::AsBook(g_vm->Book.Get());

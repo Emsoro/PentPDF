@@ -336,6 +336,11 @@
                        SelectedIndex="{Binding TabSelectedIndex, Mode=TwoWay}"
                        AddCommand="{Binding OpenCommand}"
                        CloseRequested="{Binding CloseRequested, Mode=TwoWay}"
+                       CloseOthersCommand="{Binding CloseOthersCommand}"
+                       CloseAllCommand="{Binding CloseAllCommand}"
+                       CloseText="关闭"
+                       CloseOthersText="关闭其他"
+                       CloseAllText="关闭全部"
                        Background="CardBackground"/>
             </Grid>
           </Border>

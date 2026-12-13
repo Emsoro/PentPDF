@@ -75,7 +75,9 @@ ReaderVm::ReaderVm()
     REG(SingleBg); REG(SingleFg); REG(TwoBg); REG(TwoFg);
     REG(ContinuousBg); REG(ContinuousFg);
     REG(ReadProgress); REG(IsDirty); REG(IsDark);
-    REG(OpenCommand); REG(CloseCommand); REG(SaveAnnotationsCommand);
+    REG(OpenCommand); REG(CloseCommand);
+    REG(CloseOthersCommand); REG(CloseAllCommand);
+    REG(SaveAnnotationsCommand);
     REG(ZoomInCommand); REG(ZoomOutCommand); REG(FitCommand);
     REG(PrevPageCommand); REG(NextPageCommand); REG(ToggleTocCommand);
     REG(ExpandAllCommand); REG(CollapseAllCommand);
@@ -91,6 +93,8 @@ ReaderVm::ReaderVm()
 
     BindCommand("Open", OpenCommand, [this] { OpenDocument(); });
     BindCommand("Close", CloseCommand, [this] { RequestClose(); });
+    BindCommand("CloseOthers", CloseOthersCommand, [this] { RequestCloseOthers(); });
+    BindCommand("CloseAll", CloseAllCommand, [this] { RequestCloseAll(); });
     BindCommand("Save", SaveAnnotationsCommand, [this] { SaveAnnotations(); });
     BindCommand("ZoomIn", ZoomInCommand, [this] { ZoomIn(); });
     BindCommand("ZoomOut", ZoomOutCommand, [this] { ZoomOut(); });
@@ -774,6 +778,7 @@ void ReaderVm::CloseActive() {
 }
 
 void ReaderVm::RequestClose() {
+    if (batchClosing_) return;
     pendingCloseTab_ = activeTab_;
     auto book = CurrentBook();
     if (!book || !book->annotations || !book->annotations->IsDirty()) {
@@ -787,8 +792,115 @@ void ReaderVm::RequestClose() {
     ClosePromptOpen.Set(true);
 }
 
+void ReaderVm::RequestCloseOthers() {
+    if (busy_ || batchClosing_) return;
+    SaveActiveToState();
+    std::wstring keepPath;
+    if (activeTab_ >= 0 && activeTab_ < static_cast<int>(states_.size()))
+        keepPath = states_[activeTab_]->path;
+    std::vector<int> indices;
+    // Descending: removing a later tab never shifts an index still in the queue.
+    for (int i = static_cast<int>(states_.size()) - 1; i >= 0; --i)
+        if (i != activeTab_) indices.push_back(i);
+    StartBatchClose(std::move(indices), keepPath);
+}
+
+void ReaderVm::RequestCloseAll() {
+    if (busy_ || batchClosing_) return;
+    SaveActiveToState();
+    std::vector<int> indices;
+    for (int i = static_cast<int>(states_.size()) - 1; i >= 0; --i) indices.push_back(i);
+    StartBatchClose(std::move(indices), L"");
+}
+
+void ReaderVm::StartBatchClose(std::vector<int> indices, const std::wstring& keepPath) {
+    if (indices.empty()) return;
+    pendingCloseQueue_ = std::move(indices);
+    batchKeepPath_ = keepPath;
+    batchClosing_ = true;
+    ContinueBatchClose();
+}
+
+void ReaderVm::ContinueBatchClose() {
+    while (!pendingCloseQueue_.empty()) {
+        const int index = pendingCloseQueue_.front();
+        if (index < 0 || index >= static_cast<int>(states_.size())) {
+            pendingCloseQueue_.erase(pendingCloseQueue_.begin());
+            continue;
+        }
+        const auto state = states_[index];
+        if (state && state->book && state->book->annotations &&
+            state->book->annotations->IsDirty()) {
+            NoteDialogOpen.Set(false);
+            ClosePromptResult.Set(-1);
+            ClosePromptMessage.Set(L"Annotations in " + state->path +
+                                   L" have not been saved. Save them before closing?");
+            ClosePromptOpen.Set(true);
+            return;
+        }
+        pendingCloseQueue_.erase(pendingCloseQueue_.begin());
+        RemoveTab(index);
+    }
+    FinishBatchClose();
+}
+
+void ReaderVm::ApplyBatchCloseChoice(int choice) {
+    if (pendingCloseQueue_.empty()) return;
+    if (choice == 0) { // Cancel stops the remaining batch, not just this tab.
+        FinishBatchClose();
+        return;
+    }
+    const int index = pendingCloseQueue_.front();
+    const auto state = states_[index];
+    pendingCloseQueue_.erase(pendingCloseQueue_.begin());
+    busy_ = true;
+    ClosePromptOpen.Set(false);
+    bool canClose = false;
+    if (choice == 1) { // Save
+        if (state && state->book && state->book->annotations &&
+            state->book->annotations->Save()) {
+            state->dirty = false;
+            if (index == activeTab_) IsDirty.Set(false);
+            canClose = true;
+        } else {
+            StatusText.Set(L"Could not save annotations — document kept open.");
+        }
+    } else if (choice == 2) { // Don't save: reload the sidecar, discarding changes
+        if (state && state->book && state->book->annotations) {
+            state->book->annotations->Load();
+            state->dirty = false;
+            if (index == activeTab_) IsDirty.Set(false);
+            canClose = true;
+        }
+    }
+    if (canClose) RemoveTab(index);
+    ClosePromptResult.Set(-1);
+    busy_ = false;
+    if (!canClose) FinishBatchClose();
+    else ContinueBatchClose();
+}
+
+void ReaderVm::FinishBatchClose() {
+    pendingCloseQueue_.clear();
+    batchClosing_ = false;
+    ClosePromptOpen.Set(false);
+    ClosePromptResult.Set(-1);
+    // Close others keeps the right-clicked tab selected even though the remaining
+    // document shifted to index 0 while lower-indexed tabs were removed.
+    if (!batchKeepPath_.empty()) {
+        for (int i = 0; i < static_cast<int>(states_.size()); ++i) {
+            if (states_[i]->path == batchKeepPath_) {
+                ActivateTab(i);
+                break;
+            }
+        }
+    }
+    batchKeepPath_.clear();
+    RefreshStatus();
+}
+
 void ReaderVm::OnCloseRequested(const wui::Value& v) {
-    if (busy_) return;
+    if (busy_ || batchClosing_) return;
     const int index = static_cast<int>(v.num);
     CloseRequested.Set(-1); // edge signal: a second close must fire again
     if (index < 0 || index >= static_cast<int>(states_.size())) return;
@@ -808,6 +920,10 @@ void ReaderVm::OnCloseResult(const wui::Value& v) {
     if (busy_) return;
     const int choice = static_cast<int>(v.num);
     if (choice < 0) return;
+    if (batchClosing_) {
+        ApplyBatchCloseChoice(choice);
+        return;
+    }
     busy_ = true;
     ClosePromptOpen.Set(false);
     auto book = CurrentBook();

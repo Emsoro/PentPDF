@@ -33,6 +33,7 @@
 
 # Local build outputs
 /build/
+/build-verify/
 /vc140.pdb
 /third_party/cache/
 /design/wpf/bin/

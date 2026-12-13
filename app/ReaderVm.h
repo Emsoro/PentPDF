@@ -62,6 +62,8 @@ public:
     void EditNote();
     void DeleteAnnotation();
     void RequestClose();
+    void RequestCloseOthers();
+    void RequestCloseAll();
     void ToggleTheme();
     void MinimizeWindow();
     void ToggleMaximizeWindow();
@@ -186,6 +188,8 @@ public:
 
     wui::ObservableProperty<wui::RefPtr> OpenCommand{"OpenCommand"};
     wui::ObservableProperty<wui::RefPtr> CloseCommand{"CloseCommand"};
+    wui::ObservableProperty<wui::RefPtr> CloseOthersCommand{"CloseOthersCommand"};
+    wui::ObservableProperty<wui::RefPtr> CloseAllCommand{"CloseAllCommand"};
     wui::ObservableProperty<wui::RefPtr> SaveAnnotationsCommand{"SaveAnnotationsCommand"};
     wui::ObservableProperty<wui::RefPtr> ZoomInCommand{"ZoomInCommand"};
     wui::ObservableProperty<wui::RefPtr> ZoomOutCommand{"ZoomOutCommand"};
@@ -257,6 +261,10 @@ private:
     void OnSelectionChanged(const wui::Value& v);
     void OnCloseRequested(const wui::Value& v);
     void OnCloseResult(const wui::Value& v);
+    void StartBatchClose(std::vector<int> indices, const std::wstring& keepPath);
+    void ContinueBatchClose();
+    void ApplyBatchCloseChoice(int choice);
+    void FinishBatchClose();
     void OnNoteResult(const wui::Value& v);
     void OnAnnotationSelected(const wui::Value& v);
     void OnSearchTextChanged();
@@ -278,6 +286,10 @@ private:
     std::vector<std::shared_ptr<DocState>> states_;
     int activeTab_ = -1;
     int pendingCloseTab_ = -1;
+    // Right-click bulk closes walk descending indices so earlier ones stay valid.
+    std::vector<int> pendingCloseQueue_;
+    std::wstring batchKeepPath_;
+    bool batchClosing_ = false;
     bool switching_ = false;
     bool restoringSession_ = false;
     std::vector<std::shared_ptr<wui::RelayCommand>> commands_;
