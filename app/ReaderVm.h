@@ -2,6 +2,7 @@
 #pragma once
 
 #include "AnnotationStore.h"
+#include "Controls.h"
 #include "Document.h"
 #include "FileDialog.h"
 #include "Mvvm.h"
@@ -59,6 +60,9 @@ public:
     void DeleteAnnotation();
     void RequestClose();
     void ToggleTheme();
+    void MinimizeWindow();
+    void ToggleMaximizeWindow();
+    void CloseWindow();
 
     // Test-friendly entry point: no dialog, no OS dependencies beyond PDFium.
     bool LoadPath(const std::wstring& path, std::wstring& error);
@@ -71,6 +75,9 @@ public:
     wui::ObservableProperty<wui::RefPtr> Annotations{"Annotations"};
     wui::ObservableProperty<wui::RefPtr> TocSelected{"TocSelected"};
     wui::ObservableProperty<bool> TocVisible{"TocVisible", true};
+    wui::ObservableProperty<wui::RefPtr> SideTabs{"SideTabs"};
+    wui::ObservableProperty<int> SideTabIndex{"SideTabIndex", 0};
+    wui::ObservableProperty<int> OutlineRevision{"OutlineRevision", 0};
     wui::ObservableProperty<std::wstring> ColumnSpecs{"ColumnSpecs", L"268,1*"};
     wui::ObservableProperty<wui::RefPtr> Documents{"Documents"};
     wui::ObservableProperty<int> TabSelectedIndex{"TabSelectedIndex", -1};
@@ -192,6 +199,9 @@ public:
     wui::ObservableProperty<wui::RefPtr> NoteCancelCommand{"NoteCancelCommand"};
     wui::ObservableProperty<wui::RefPtr> DeleteAnnotationCommand{"DeleteAnnotationCommand"};
     wui::ObservableProperty<wui::RefPtr> ThemeCommand{"ThemeCommand"};
+    wui::ObservableProperty<wui::RefPtr> MinimizeCommand{"MinimizeCommand"};
+    wui::ObservableProperty<wui::RefPtr> MaximizeCommand{"MaximizeCommand"};
+    wui::ObservableProperty<wui::RefPtr> CloseWindowCommand{"CloseWindowCommand"};
     wui::ObservableProperty<wui::RefPtr> SelectToolCommand{"SelectToolCommand"};
     wui::ObservableProperty<wui::RefPtr> PanToolCommand{"PanToolCommand"};
     wui::ObservableProperty<wui::RefPtr> HighlightToolCommand{"HighlightToolCommand"};
@@ -243,6 +253,7 @@ private:
     void OnNoteResult(const wui::Value& v);
     void OnAnnotationSelected(const wui::Value& v);
     void OnTabSelectedIndex(const wui::Value& v);
+    void OnSideTabIndex(const wui::Value& v);
     void OnPageNumberText(const wui::Value& v);
     void SaveActiveToState();
     void ActivateTab(int index);
@@ -253,6 +264,7 @@ private:
     wui::IFileDialogService* dialogs_ = nullptr;
     SettingsStore settings_;
     std::shared_ptr<wui::ObservableList<OutlineNode>> outline_;
+    std::shared_ptr<wui::ObservableList<wui::TabEntryModel>> sideTabs_;
     std::shared_ptr<wui::ObservableList<wui::TabEntryModel>> documents_;
     std::vector<std::shared_ptr<DocState>> states_;
     int activeTab_ = -1;

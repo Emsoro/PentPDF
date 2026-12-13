@@ -3,23 +3,67 @@
 #include "AnnotationStore.h"
 #include "DocumentView.h"
 #include "FileDialog.h"
+#include "Navigation.h"
 #include "PdfDocument.h"
 #include "PentResource.h"
 #include "ReaderVm.h"
 #include "SampleHost.h"
+#include "Widget.h"
 
 #include <windows.h>
 #include <shellapi.h>
 
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
 std::shared_ptr<pent::ReaderVm> g_vm;
 std::unique_ptr<wui::IFileDialogService> g_dialogs;
 std::wstring g_fixtureNote;
+wui::Widget* g_root = nullptr;
+wui::OutlineView* g_sideOutline = nullptr;
+std::unique_ptr<wui::IPropertyObserver> g_outlineObserver;
+
+class PropertyRelay final : public wui::IPropertyObserver {
+public:
+    explicit PropertyRelay(std::function<void(const wui::Value&)> cb) : cb_(std::move(cb)) {}
+    void OnSourceChanged(const wui::Value& value) override { if (cb_) cb_(value); }
+private:
+    std::function<void(const wui::Value&)> cb_;
+};
+
+void AppendOutlineBranch(const std::shared_ptr<pent::OutlineNode>& node, int level,
+                         std::vector<wui::OutlineEntry>& out) {
+    if (!node) return;
+    const int target = node->target > 0 ? node->target : 0;
+    out.push_back({node->TreeTitle(), level, static_cast<size_t>(target)});
+    if (!node->IsExpanded.Get()) return;
+    for (const auto& child : node->Children()) AppendOutlineBranch(child, level + 1, out);
+}
+
+// The side pane is WAML-declared but model-backed (like Werfs' Navigation panes),
+// so it is filled here whenever the active outline or its expansion changes.
+void RefreshSideOutline() {
+    if (!g_vm || !g_sideOutline) return;
+    std::vector<wui::OutlineEntry> entries;
+    auto list = std::dynamic_pointer_cast<wui::ObservableList<pent::OutlineNode>>(
+        g_vm->Outline.Get());
+    if (list) {
+        for (size_t i = 0; i < list->Count(); ++i)
+            AppendOutlineBranch(list->At(i), 0, entries);
+    }
+    g_sideOutline->SetEntries(std::move(entries));
+}
+
+bool TitleBarDragArea(const wui::Point& point) {
+    if (!g_root) return true;
+    wui::Widget* hit = g_root->HitTest(point);
+    return hit == nullptr || !hit->Focusable();
+}
 
 bool HasSwitch(const wchar_t* text) {
     return wcsstr(GetCommandLineW(), text) != nullptr;
@@ -107,6 +151,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
 
     g_vm = std::make_shared<pent::ReaderVm>();
+    g_outlineObserver = std::make_unique<PropertyRelay>(
+        [](const wui::Value&) { RefreshSideOutline(); });
+    g_vm->OutlineRevision.Subscribe(g_outlineObserver.get());
     g_dialogs.reset(wui::CreateWin32FileDialogService());
     wui::SetFileDialogService(g_dialogs.get());
     g_vm->SetDialogService(g_dialogs.get());
@@ -293,8 +340,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     options.widthDip = 1440.0f;
     options.heightDip = 900.0f;
     options.themeProperty = L"IsDark";
+    // Page-drawn chrome: the first WAML row is the 38 DIP caption strip.
+    options.borderless = true;
+    options.titleBarHeightDip = 38.0f;
+    options.titleBarDragTest = &TitleBarDragArea;
     options.paletteProvider = []() -> const wui::ThemePalette* {
         return g_vm && g_vm->IsDark.Get() ? &g_darkPalette : &g_lightPalette;
+    };
+    options.onRootCreated = [](wui::Widget* root) {
+        g_root = root;
+        g_sideOutline = dynamic_cast<wui::OutlineView*>(root->FindByName("SideOutline"));
+        if (g_sideOutline) {
+            g_sideOutline->OnJump = [](size_t line) {
+                if (!g_vm || line == 0) return;
+                g_vm->PageIndex.Set(static_cast<int>(line));
+            };
+        }
+        RefreshSideOutline();
     };
     options.accelerators = {
         {L"Ctrl+O", g_vm->OpenCommand.Get()},
@@ -357,6 +419,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             std::fclose(f);
         }
     }
+    if (g_outlineObserver) {
+        g_vm->OutlineRevision.Unsubscribe(g_outlineObserver.get());
+        g_outlineObserver.reset();
+    }
+    g_root = nullptr;
+    g_sideOutline = nullptr;
     sample::Shutdown();
     // FPDF_DestroyLibrary is intentionally NOT called: pdfium's own static
     // destructors run after it and touch globals it already freed (read at

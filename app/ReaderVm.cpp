@@ -4,6 +4,8 @@
 #include "PdfDocument.h"
 #include "TextInput.h"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cwctype>
@@ -45,6 +47,7 @@ ReaderVm::ReaderVm()
     : outline_(std::make_shared<wui::ObservableList<OutlineNode>>()) {
     REG(Book); REG(Outline); REG(Annotations); REG(TocSelected);
     REG(TocVisible); REG(ColumnSpecs); REG(Documents); REG(TabSelectedIndex);
+    REG(SideTabs); REG(SideTabIndex); REG(OutlineRevision);
     REG(TocTabActive); REG(AnnotTabActive);
     REG(ViewMode); REG(PageIndex); REG(Zoom); REG(ScrollOffset); REG(Tool);
     REG(PanActive); REG(HighlightActive); REG(NoteActive);
@@ -81,6 +84,7 @@ ReaderVm::ReaderVm()
     REG(EditNoteCommand);
     REG(NoteSaveCommand); REG(NoteCancelCommand);
     REG(DeleteAnnotationCommand); REG(ThemeCommand);
+    REG(MinimizeCommand); REG(MaximizeCommand); REG(CloseWindowCommand);
     REG(SelectToolCommand); REG(PanToolCommand); REG(HighlightToolCommand); REG(NoteToolCommand); REG(InkToolCommand);
     REG(SelectTocCommand); REG(SelectAnnotationsCommand);
     REG(SearchNextCommand); REG(SearchPrevCommand);
@@ -107,6 +111,17 @@ ReaderVm::ReaderVm()
     BindCommand("NoteCancel", NoteCancelCommand, [this] { NoteDialogResult.Set(0); });
     BindCommand("DeleteAnnotation", DeleteAnnotationCommand, [this] { DeleteAnnotation(); });
     BindCommand("Theme", ThemeCommand, [this] { ToggleTheme(); });
+    BindCommand("MinimizeWindow", MinimizeCommand, [] {
+        if (HWND hwnd = GetActiveWindow()) ShowWindow(hwnd, SW_MINIMIZE);
+    });
+    BindCommand("MaximizeWindow", MaximizeCommand, [] {
+        if (HWND hwnd = GetActiveWindow())
+            ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+    });
+    BindCommand("CloseWindow", CloseWindowCommand, [] {
+        // WM_CLOSE, not DestroyWindow: the host still owns placement and onClosing.
+        if (HWND hwnd = GetActiveWindow()) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    });
     BindCommand("SelectTool", SelectToolCommand, [this] { SetTool(kToolSelect); });
     BindCommand("PanTool", PanToolCommand, [this] { SetTool(kToolPan); });
     BindCommand("HighlightTool", HighlightToolCommand, [this] { SetTool(kToolHighlight); });
@@ -175,6 +190,11 @@ ReaderVm::ReaderVm()
     });
     Watch(Zoom, [this](const wui::Value&) { RefreshStatus(); });
     Watch(TabSelectedIndex, [this](const wui::Value& v) { OnTabSelectedIndex(v); });
+    Watch(SideTabIndex, [this](const wui::Value& v) { OnSideTabIndex(v); });
+    Watch(AnnotationTabText, [this](const wui::Value&) {
+        if (sideTabs_ && sideTabs_->Count() >= 2)
+            sideTabs_->At(1)->SetTitle(AnnotationTabText.Get());
+    });
     Watch(PageNumberText, [this](const wui::Value& v) { OnPageNumberText(v); });
 
     // Restore persisted user settings: browse mode and theme survive restarts.
@@ -185,6 +205,17 @@ ReaderVm::ReaderVm()
 
     documents_ = std::make_shared<wui::ObservableList<wui::TabEntryModel>>();
     Documents.Set(std::static_pointer_cast<wui::RefObject>(documents_));
+
+    sideTabs_ = std::make_shared<wui::ObservableList<wui::TabEntryModel>>();
+    auto tocTab = std::make_shared<wui::TabEntryModel>();
+    tocTab->SetTitle(L"目录");
+    tocTab->SetClosable(false);
+    auto annotTab = std::make_shared<wui::TabEntryModel>();
+    annotTab->SetTitle(L"注释");
+    annotTab->SetClosable(false);
+    sideTabs_->Add(tocTab);
+    sideTabs_->Add(annotTab);
+    SideTabs.Set(std::static_pointer_cast<wui::RefObject>(sideTabs_));
 
     const wui::Color navy{0.137f, 0.161f, 0.286f, 1.0f};
     const wui::Color white{1.0f, 1.0f, 1.0f, 1.0f};
@@ -266,6 +297,7 @@ void ReaderVm::ActivateTab(int index) {
     Book.Set(std::static_pointer_cast<wui::RefObject>(state->book));
     ApplyBookStyles();
     Outline.Set(std::static_pointer_cast<wui::RefObject>(state->outline));
+    OutlineRevision.Set(OutlineRevision.Get() + 1);
     Annotations.Set(std::static_pointer_cast<wui::RefObject>(state->book->annotations->List()));
     ActivePath.Set(state->path);
     DocumentTitle.Set(state->title);
@@ -308,6 +340,12 @@ void ReaderVm::OnTabSelectedIndex(const wui::Value& v) {
     ActivateTab(static_cast<int>(v.num));
 }
 
+void ReaderVm::OnSideTabIndex(const wui::Value& v) {
+    const bool toc = static_cast<int>(v.num) == 0;
+    TocTabActive.Set(toc);
+    AnnotTabActive.Set(!toc);
+}
+
 void ReaderVm::OnPageNumberText(const wui::Value& v) {
     if (switching_ || busy_) return;
     (void)v;
@@ -324,11 +362,13 @@ void ReaderVm::OnPageNumberText(const wui::Value& v) {
 }
 
 void ReaderVm::SelectToc() {
+    SideTabIndex.Set(0);
     TocTabActive.Set(true);
     AnnotTabActive.Set(false);
 }
 
 void ReaderVm::SelectAnnotations() {
+    SideTabIndex.Set(1);
     TocTabActive.Set(false);
     AnnotTabActive.Set(true);
 }
@@ -632,6 +672,7 @@ void ReaderVm::CloseActive() {
     outline_->Clear();
     Book.Set(nullptr);
     Outline.Set(std::static_pointer_cast<wui::RefObject>(outline_));
+    OutlineRevision.Set(OutlineRevision.Get() + 1);
     Annotations.Set(std::static_pointer_cast<wui::RefObject>(emptyStore->List()));
     TocSelected.Set(nullptr);
     ActivePath.Set(L"");
@@ -726,16 +767,36 @@ void ReaderVm::ToggleToc() {
 }
 
 void ReaderVm::ExpandAll() {
-    for (size_t i = 0; i < outline_->Count(); ++i) ExpandBranch(outline_->At(i), true);
+    auto list = std::dynamic_pointer_cast<wui::ObservableList<OutlineNode>>(Outline.Get());
+    if (!list) return;
+    for (size_t i = 0; i < list->Count(); ++i) ExpandBranch(list->At(i), true);
+    OutlineRevision.Set(OutlineRevision.Get() + 1);
 }
 void ReaderVm::CollapseAll() {
-    for (size_t i = 0; i < outline_->Count(); ++i) ExpandBranch(outline_->At(i), false);
+    auto list = std::dynamic_pointer_cast<wui::ObservableList<OutlineNode>>(Outline.Get());
+    if (!list) return;
+    for (size_t i = 0; i < list->Count(); ++i) ExpandBranch(list->At(i), false);
+    OutlineRevision.Set(OutlineRevision.Get() + 1);
 }
 
 void ReaderVm::ToggleTheme() {
     IsDark.Set(!IsDark.Get());
     settings_.isDark = IsDark.Get();
     settings_.Save();
+}
+
+void ReaderVm::MinimizeWindow() {
+    if (HWND hwnd = GetActiveWindow()) ShowWindow(hwnd, SW_MINIMIZE);
+}
+
+void ReaderVm::ToggleMaximizeWindow() {
+    if (HWND hwnd = GetActiveWindow())
+        ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+}
+
+void ReaderVm::CloseWindow() {
+    // WM_CLOSE, not DestroyWindow: the host still owns placement and onClosing.
+    if (HWND hwnd = GetActiveWindow()) PostMessageW(hwnd, WM_CLOSE, 0, 0);
 }
 
 void ReaderVm::CopySelection() {

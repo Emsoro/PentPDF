@@ -1,12 +1,36 @@
 <?waml version="0.1"?>
 <!-- PentPdf main page. Layout follows design/wpf/MainWindow.xaml:
-     native title bar above, one compact toolbar, one merged tab strip,
-     left TOC/annotation panel with a 34px collapsed rail, right DocumentView. -->
-<Page Background="AppBackground" Padding="8,2,8,8">
-  <Grid RowDefinitions="Auto,*" RowSpacing="0">
+     borderless page-drawn title bar, one compact toolbar, one merged tab strip,
+     left SideView TabView with a 34px collapsed rail, right DocumentView. -->
+<Page Background="AppBackground" Padding="0">
+  <Grid RowDefinitions="38,Auto,*" RowSpacing="0">
 
-    <!-- ============ 1. top toolbar + merged status line ============ -->
-    <Border Grid.Row="0" Height="56" Margin="0,0,0,2" Padding="3,2" CornerRadius="6"
+    <!-- ============ 1. page-drawn title bar ============ -->
+    <Grid Grid.Row="0" Background="CardBackground" ColumnDefinitions="*,Auto">
+      <StackPanel Orientation="Horizontal" Spacing="8" Padding="14,0,0,0"
+                  VerticalAlignment="Center">
+        <Shape Kind="Rectangle" ShapeWidth="14" ShapeHeight="14" CornerRadius="4"
+               Fill="Accent"/>
+        <TextBlock Text="PentPDF" FontSize="12.5" FontWeight="SemiBold"
+                   Foreground="TextPrimary"/>
+        <TextBlock Text="{Binding DocumentTitle}" FontSize="11"
+                   Foreground="TextSecondary" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal">
+        <Button Content="—" FontSize="10" Width="46" Height="38" Padding="0,0,0,2"
+                CornerRadius="0" BorderThickness="0" Background="CardBackground"
+                Foreground="TextPrimary" Command="{Binding MinimizeCommand}"/>
+        <Button Content="□" FontSize="22" Width="46" Height="38" Padding="0,0,0,7.5"
+                CornerRadius="0" BorderThickness="0" Background="CardBackground"
+                Foreground="TextPrimary" Command="{Binding MaximizeCommand}"/>
+        <Button Content="✕" FontSize="15.5" Width="46" Height="38" Padding="0,0,0,1.5"
+                CornerRadius="0" BorderThickness="0" Background="CardBackground"
+                Foreground="TextPrimary" Command="{Binding CloseWindowCommand}"/>
+      </StackPanel>
+    </Grid>
+
+    <!-- ============ 2. top toolbar + merged status line ============ -->
+    <Border Grid.Row="1" Height="56" Margin="8,2,8,0" Padding="3,2" CornerRadius="6"
             Background="CardBackground">
       <StackPanel>
         <Grid Height="28" ColumnDefinitions="Auto,1*,Auto">
@@ -259,26 +283,21 @@
       </StackPanel>
     </Border>
 
-    <!-- ============ 2. merged tab strip ============ -->
-    <Grid Grid.Row="1" RowDefinitions="34,*" ColumnDefinitions="{Binding ColumnSpecs}">
+    <!-- ============ 3. merged tab strip ============ -->
+    <Grid Grid.Row="2" RowDefinitions="34,*" ColumnDefinitions="{Binding ColumnSpecs}"
+          Margin="8,0,8,8">
 
       <Border Grid.Row="0" Grid.ColumnSpan="2" Height="34" Background="CardBackground"
               BorderBrush="CardBorder" BorderThickness="0,0,0,1">
         <Grid ColumnDefinitions="{Binding ColumnSpecs}">
-          <Grid Grid.Column="0" ColumnDefinitions="1*,1*,34"
+          <Grid Grid.Column="0" ColumnDefinitions="*,28"
                 Visibility="{Binding TocVisible, Converter=BoolToVisibility}">
-            <Button Grid.Column="0" Content="目录" Height="34" CornerRadius="6" FontSize="11"
-                    Background="ControlFill" Foreground="TextPrimary" BorderThickness="0"
-                    Command="{Binding SelectTocCommand}"/>
-            <Button Grid.Column="1" Content="{Binding AnnotationTabText}" Height="34" CornerRadius="6" FontSize="11"
-                    Background="ControlFill" Foreground="TextPrimary" BorderThickness="0"
-                    Command="{Binding SelectAnnotationsCommand}"/>
-            <Button Grid.Column="2" Content="☰" Width="28" Height="28" CornerRadius="6" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+            <TabView Height="34" ItemsSource="{Binding SideTabs}"
+                     SelectedIndex="{Binding SideTabIndex, Mode=TwoWay}"
+                     TabStyle="Segmented" Background="CardBackground"/>
+            <Button Grid.Column="1" Content="☰" Width="28" Height="28" CornerRadius="6"
+                    Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
                     HorizontalAlignment="Center" Command="{Binding ToggleTocCommand}"/>
-            <Border Grid.Column="0" Background="#00000000" BorderBrush="Accent" BorderThickness="0,0,0,2"
-                    Visibility="{Binding TocTabActive, Converter=BoolToVisibility}"/>
-            <Border Grid.Column="1" Background="#00000000" BorderBrush="Accent" BorderThickness="0,0,0,2"
-                    Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}"/>
           </Grid>
 
           <Button Grid.Column="0" Content="☰" Width="28" Height="28" CornerRadius="6" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
@@ -310,14 +329,14 @@
                   Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}"
                   Command="{Binding DeleteAnnotationCommand}"/>
         </StackPanel>
-        <ScrollViewer Grid.Row="1" ShowScrollBar="True">
-          <Grid>
-          <TreeView ItemsSource="{Binding Outline}" Padding="6,2"
-                    SelectedItem="{Binding TocSelected, Mode=TwoWay}"
-                    Visibility="{Binding TocTabActive, Converter=BoolToVisibility}"/>
+        <OutlineView x:Name="SideOutline" Grid.Row="1" Margin="4,2"
+                     ItemHeight="24" Indent="14" FontSize="11"
+                     Background="ControlFill" SelectionFill="CardBackground"
+                     Visibility="{Binding TocTabActive, Converter=BoolToVisibility}"/>
+        <ScrollViewer Grid.Row="1" ShowScrollBar="True"
+                      Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
           <ListBox ItemsSource="{Binding Annotations}" SelectedIndex="{Binding AnnotationIndex, Mode=TwoWay}"
-                   ItemHeight="40" Padding="4"
-                   Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
+                   ItemHeight="40" Padding="4">
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <Grid ColumnDefinitions="Auto,1*" Margin="2,4">
@@ -333,7 +352,6 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          </Grid>
         </ScrollViewer>
       </Grid>
 
@@ -370,7 +388,7 @@
     <!-- Note editor. This is an in-tree modal rather than a ContentDialog: the
          dialog layer has no text input, while a real TextBox here gets keyboard
          focus and IME exactly like the search field. -->
-    <Grid Grid.Row="1" Visibility="{Binding NoteDialogOpen, Converter=BoolToVisibility}">
+    <Grid Grid.Row="2" Visibility="{Binding NoteDialogOpen, Converter=BoolToVisibility}">
       <Border Background="#66000000"/>
       <Border Width="440" CornerRadius="10" Background="CardBackground"
               BorderBrush="CardBorder" BorderThickness="1" Padding="18"
