@@ -200,8 +200,11 @@ ReaderVm::ReaderVm()
         settings_.Save();
     });
     Watch(AnnotationTabText, [this](const wui::Value&) {
-        if (sideTabs_ && sideTabs_->Count() >= 2)
-            sideTabs_->At(1)->SetTitle(AnnotationTabText.Get());
+        if (!sideTabs_ || sideTabs_->Count() < 2) return;
+        auto tab = sideTabs_->At(1);
+        tab->SetTitle(L"注释");
+        const std::wstring count = AnnotationTabText.Get();
+        tab->SetBadge(count == L"0" ? L"" : count);
     });
     Watch(PageNumberText, [this](const wui::Value& v) { OnPageNumberText(v); });
 
@@ -562,7 +565,7 @@ void ReaderVm::RefreshStatus() {
         PageTotalText.Set(L"0");
         ZoomText.Set(L"100%");
         AnnotationCountText.Set(L"0 条");
-        AnnotationTabText.Set(L"注释");
+        AnnotationTabText.Set(L"0");
         ToolStatusText.Set(L"选择");
         ReadProgress.Set(0.0);
         return;
@@ -577,7 +580,7 @@ void ReaderVm::RefreshStatus() {
     PageTotalText.Set(std::to_wstring(count));
     ZoomText.Set(std::to_wstring(zoomPercent) + L"%");
     AnnotationCountText.Set(std::to_wstring(annotations) + L" 条");
-    AnnotationTabText.Set(L"注释 " + std::to_wstring(annotations));
+    AnnotationTabText.Set(std::to_wstring(annotations));
     const std::wstring toolName = Tool.Get() == kToolPan ? L"平移"
         : Tool.Get() == kToolHighlight ? L"高亮"
         : Tool.Get() == kToolNote ? L"笔记"
