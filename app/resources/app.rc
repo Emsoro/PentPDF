@@ -15,6 +15,8 @@ IDR_SVG_EXPAND_ALL  SVG "icons/expand_all.svg"
 IDR_SVG_COLLAPSE_ALL SVG "icons/collapse_all.svg"
 IDR_SVG_EDIT_NOTE SVG "icons/edit_note.svg"
 IDR_SVG_DELETE SVG "icons/delete.svg"
+IDR_SVG_SEARCH_PREV SVG "icons/search_prev.svg"
+IDR_SVG_SEARCH_NEXT SVG "icons/search_next.svg"
 
 1 VERSIONINFO
  FILEVERSION    WUI_VERSION_COMMA
