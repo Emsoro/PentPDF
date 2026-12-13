@@ -268,6 +268,7 @@ private:
     void RemoveTab(int index);
     void UpdateActiveTabModel();
     void SaveReadingPosition();
+    void SaveOpenDocuments();
 
     wui::IFileDialogService* dialogs_ = nullptr;
     SettingsStore settings_;
@@ -278,6 +279,7 @@ private:
     int activeTab_ = -1;
     int pendingCloseTab_ = -1;
     bool switching_ = false;
+    bool restoringSession_ = false;
     std::vector<std::shared_ptr<wui::RelayCommand>> commands_;
     std::vector<std::unique_ptr<wui::IPropertyObserver>> observers_;
 

@@ -294,6 +294,16 @@ void ReaderVm::SaveReadingPosition() {
     settings_.Save();
 }
 
+// The session is the set of tabs that are still open, not the whole recent
+// history. Closing a tab rewrites this list, so startup cannot reopen it.
+void ReaderVm::SaveOpenDocuments() {
+    settings_.openDocs.clear();
+    for (const auto& state : states_)
+        if (state && !state->path.empty()) settings_.openDocs.push_back(state->path);
+    settings_.sessionTabIndex = activeTab_ >= 0 ? activeTab_ : 0;
+    settings_.Save();
+}
+
 void ReaderVm::SaveActiveToState() {
     if (activeTab_ < 0 || activeTab_ >= static_cast<int>(states_.size())) return;
     auto& state = states_[activeTab_];
@@ -345,16 +355,19 @@ void ReaderVm::RemoveTab(int index) {
         activeTab_ = -1;
         TabSelectedIndex.Set(-1);
         switching_ = false;
+        SaveOpenDocuments();
         CloseActive();
         return;
     }
     switching_ = false;
     ActivateTab(std::min(index, static_cast<int>(states_.size()) - 1));
+    SaveOpenDocuments();
 }
 
 void ReaderVm::OnTabSelectedIndex(const wui::Value& v) {
     if (switching_) return;
     ActivateTab(static_cast<int>(v.num));
+    SaveOpenDocuments();
 }
 
 void ReaderVm::OnSideTabIndex(const wui::Value& v) {
@@ -570,22 +583,30 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     documents_->Add(tab);
 
     ActivateTab(static_cast<int>(states_.size()) - 1);
-    // Record the document in the recents list right away: it was opened, even
-    // if the user never turns a page.
+    // Record the document in recents right away, and in the session only when
+    // this is a real open rather than a restore in progress.
     settings_.TouchRecent(path, resumePage, resumeZoom);
-    settings_.Save();
+    if (!restoringSession_) SaveOpenDocuments();
     return true;
 }
 
 bool ReaderVm::RestoreLastSession() {
-    if (!states_.empty()) return false;
-    // Recents are newest first. Skip entries whose file was moved or deleted
-    // instead of leaving the reader on an empty page with a stale tab title.
-    for (const auto& recent : settings_.recents) {
+    if (!states_.empty() || settings_.openDocs.empty()) return false;
+    // Snapshot before loading: LoadPath updates recents and, outside a restore,
+    // would rewrite the session as it grows. A moved/deleted file is simply
+    // skipped instead of leaving a stale tab behind.
+    const std::vector<std::wstring> paths = settings_.openDocs;
+    const int wantedTab = settings_.sessionTabIndex;
+    restoringSession_ = true;
+    for (const auto& path : paths) {
         std::wstring error;
-        if (LoadPath(recent.path, error)) return true;
+        LoadPath(path, error);
     }
-    return false;
+    if (!states_.empty())
+        ActivateTab(std::clamp(wantedTab, 0, static_cast<int>(states_.size()) - 1));
+    restoringSession_ = false;
+    SaveOpenDocuments();
+    return !states_.empty();
 }
 
 void ReaderVm::RefreshStatus() {

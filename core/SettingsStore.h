@@ -31,6 +31,10 @@ public:
     bool tocVisible = true;   // left panel expanded across restarts
     int sideTabIndex = 0;     // last selected side pane: 0 = outline, 1 = annotations
     std::vector<RecentEntry> recents; // newest first, capped at kMaxRecents
+    // Documents still open when the app last exited. Unlike recents, closing a
+    // tab removes the path here, so startup never resurrects a closed document.
+    std::vector<std::wstring> openDocs;
+    int sessionTabIndex = 0;
 
     static constexpr size_t kMaxRecents = 20;
     // Moves the path to the front of the recents list, updating or creating its

@@ -63,6 +63,7 @@ bool SettingsStore::Load() {
         isDark = root.value("isDark", false);
         tocVisible = root.value("tocVisible", true);
         sideTabIndex = std::clamp(root.value("sideTabIndex", 0), 0, 1);
+        sessionTabIndex = std::max(0, root.value("sessionTabIndex", 0));
         recents.clear();
         if (root.contains("recents") && root["recents"].is_array()) {
             for (const auto& j : root["recents"]) {
@@ -72,6 +73,14 @@ bool SettingsStore::Load() {
                 e.zoom = j.value("zoom", 1.0);
                 if (!e.path.empty()) recents.push_back(std::move(e));
                 if (recents.size() >= kMaxRecents) break;
+            }
+        }
+        openDocs.clear();
+        if (root.contains("openDocs") && root["openDocs"].is_array()) {
+            for (const auto& j : root["openDocs"]) {
+                if (!j.is_string()) continue;
+                const std::wstring path = wui::Utf8ToWide(j.get<std::string>());
+                if (!path.empty()) openDocs.push_back(path);
             }
         }
         return true;
@@ -96,6 +105,10 @@ bool SettingsStore::Save() {
         });
     }
     root["recents"] = std::move(list);
+    auto open = nlohmann::json::array();
+    for (const auto& path : openDocs) open.push_back(wui::WideToUtf8(path));
+    root["openDocs"] = std::move(open);
+    root["sessionTabIndex"] = sessionTabIndex;
     return WriteAll(directory_ + L"\\settings.json", root.dump(2));
 }
 

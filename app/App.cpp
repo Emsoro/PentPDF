@@ -378,6 +378,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                         }
                     }
 
+                    // A closed tab must not come back on the next launch.
+                    if (!epub.empty()) {
+                        pent::ReaderVm session;
+                        std::wstring firstError;
+                        std::wstring secondError;
+                        session.LoadPath(fixture, firstError);
+                        session.LoadPath(epub, secondError);
+                        session.RequestClose(); // closes the active EPUB tab
+                        pent::ReaderVm restored;
+                        const bool closedTabOmitted =
+                            restored.RestoreLastSession() &&
+                            restored.TabCount() == 1 &&
+                            restored.ActivePath.Get() == fixture;
+                        g_fixtureNote += L", closedTab=" +
+                                         std::to_wstring(closedTabOmitted);
+                    }
+
                     // Second-toolbar-row styles must reach newly created annotations.
                     g_vm->TabSelectedIndex.Set(0);
                     auto styleBook = pent::AsBook(g_vm->Book.Get());
