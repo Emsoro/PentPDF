@@ -42,6 +42,7 @@ private:
     void SetPage(int page);
     void SetZoom(float zoom);
     float FitWidthZoom() const;
+    float FitPageZoom() const;
     bool IsFlowDoc() const;
     // Page-space to screen-space factor. A reflowable document already lays out
     // in DIP at the requested type size, so its pages are never scaled.
@@ -84,8 +85,9 @@ private:
     float zoom_ = 1.0f;
     float scroll_ = 0.0f;
     bool pendingFitWidth_ = false;
-    float fittedWidth_ = 0.0f; // view width the continuous-mode fit last used
-    float wheelAccum_ = 0.0f; // wheel lines since the last paged turn
+    bool pendingFitPage_ = false;
+    float fittedWidth_ = 0.0f;  // view size the last automatic fit used
+    float fittedHeight_ = 0.0f;
     int publishedSeq_ = 0;
 
     bool dragging_ = false;

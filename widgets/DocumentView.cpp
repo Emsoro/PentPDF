@@ -15,7 +15,6 @@ namespace {
 
 constexpr float kGap = 16.0f;
 constexpr float kPad = 12.0f;
-constexpr float kWheelPageThreshold = 6.0f; // lines (~2 notches) before a paged turn
 constexpr float kScrollbarWidth = 8.0f;
 constexpr float kScrollbarInset = 2.0f;
 
@@ -88,7 +87,6 @@ void DocumentView::PublishPage(int page) {
 void DocumentView::SetPage(int page) {
     PublishPage(page);
     scroll_ = 0;
-    wheelAccum_ = 0;
     PublishScroll();
     Invalidate(wui::AffectsRender);
 }
@@ -98,13 +96,15 @@ void DocumentView::SetZoom(float zoom) {
     if (std::fabs(zoom - zoom_) < 0.001f) return;
     // Manual zoom wins until the next book/mode/resize event. A reflowable book
     // has no width fit to cancel: it always fills the pane.
-    if (!IsFlowDoc()) pendingFitWidth_ = false;
+    if (!IsFlowDoc()) {
+        pendingFitWidth_ = false;
+        pendingFitPage_ = false;
+    }
     const float ratio = zoom / zoom_;
     zoom_ = zoom;
     writing_ = true;
     SetSlotValue(slotZoom_, wui::Value::Number(zoom), true);
     writing_ = false;
-    wheelAccum_ = 0;
     if (Mode() == 2) { // continuous: keep the reading position anchored
         scroll_ *= ratio;
         Layout();
@@ -150,7 +150,6 @@ void DocumentView::ScrollToPage(int page) {
 
 void DocumentView::ScrollBy(float delta) {
     scroll_ += delta;
-    wheelAccum_ = 0;
     PublishScroll();
     Layout();
     UpdatePageFromScroll();
@@ -257,6 +256,37 @@ float DocumentView::FitWidthZoom() const {
     return std::clamp((bounds_.w - 2 * kPad) / baseW, 0.25f, 4.0f);
 }
 
+// Zoom that fits one page (or a two-page spread) inside the paged viewport.
+// Continuous mode fits width; single/two-page modes need the whole sheet visible
+// so no scrollbar appears at the default zoom.
+float DocumentView::FitPageZoom() const {
+    auto book = CurrentBook();
+    if (!book || !book->doc || book->doc->PageCount() < 1) return 0.0f;
+    if (IsFlowDoc()) return 1.0f;
+    const int count = book->doc->PageCount();
+    const int page = std::clamp(page_, 1, count);
+    float baseW = 0.0f;
+    float baseH = 0.0f;
+    if (Mode() == 1) {
+        const int left = page;
+        const int right = left + 1;
+        const wui::Size a = book->doc->PageSize(left, 1.0f);
+        wui::Size b;
+        if (right <= count) b = book->doc->PageSize(right, 1.0f);
+        baseW = a.w + (b.w > 0 ? kGap + b.w : 0.0f);
+        baseH = std::max(a.h, b.h);
+    } else {
+        const wui::Size s = book->doc->PageSize(page, 1.0f);
+        baseW = s.w;
+        baseH = s.h;
+    }
+    if (baseW <= 1.0f || baseH <= 1.0f ||
+        bounds_.w <= 2 * kPad || bounds_.h <= 2 * kPad) return 0.0f;
+    return std::clamp(std::min((bounds_.w - 2 * kPad) / baseW,
+                               (bounds_.h - 2 * kPad) / baseH),
+                      0.25f, 4.0f);
+}
+
 // A reflowable document (EPUB) lays its text out against the reading pane, but
 // its finished pages behave like PDF pages: zoom magnifies the page instead of
 // changing the type size, so page breaks and page numbers stay put.
@@ -297,7 +327,6 @@ void DocumentView::ApplyZoom(float zoom) {
     if (zoom <= 0.0f || std::fabs(zoom - Zoom()) < 0.001f) return;
     scroll_ *= zoom / Zoom();
     zoom_ = zoom;
-    wheelAccum_ = 0;
     writing_ = true;
     SetSlotValue(slotZoom_, wui::Value::Number(zoom_), true);
     writing_ = false;
@@ -313,6 +342,7 @@ wui::Size DocumentView::Measure(const wui::Size& available) {
 void DocumentView::Arrange(const wui::Rect& finalRect) {
     const bool firstLayout = bounds_.w <= 1.0f || bounds_.h <= 1.0f;
     const float oldWidth = bounds_.w;
+    const float oldHeight = bounds_.h;
     Widget::Arrange(finalRect);
     if (IsFlowDoc()) {
         // Calibre-style: the book re-lays itself out for the new pane while the
@@ -332,11 +362,22 @@ void DocumentView::Arrange(const wui::Rect& finalRect) {
             pendingFitWidth_ = true;
             ApplyZoom(FitWidthZoom());
         }
-    } else if (!firstLayout && std::fabs(finalRect.w - oldWidth) > 0.5f) {
-        // Single/two-page modes: keep the page's fill fraction constant while
-        // the window changes size, so maximizing scales the page up to use the
-        // screen and restoring shrinks it back.
-        ApplyZoom(Zoom() * finalRect.w / oldWidth);
+    } else {
+        // Single/two-page modes: fit the whole sheet on the first layout, then
+        // keep its fill fraction when the window changes size. Use the smaller
+        // width/height ratio so a maximized-narrow window cannot leave the page
+        // taller than the viewport and grow a scrollbar.
+        if (firstLayout || fittedHeight_ <= 1.0f) {
+            pendingFitPage_ = true;
+            ApplyZoom(FitPageZoom());
+        } else if (std::fabs(finalRect.w - oldWidth) > 0.5f ||
+                   std::fabs(finalRect.h - oldHeight) > 0.5f) {
+            const float ratio = std::min(finalRect.w / std::max(1.0f, oldWidth),
+                                         finalRect.h / std::max(1.0f, oldHeight));
+            ApplyZoom(Zoom() * ratio);
+        }
+        fittedWidth_ = finalRect.w;
+        fittedHeight_ = finalRect.h;
     }
     Layout();
     ClampScroll();
@@ -353,6 +394,13 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         // The first layout may have run before the ViewMode binding synced, so the
         // mode-change re-anchor above had no boxes yet. Finish it here.
         ScrollToPage(page_);
+    } else if (pendingFitPage_ && Mode() != 2 && !IsFlowDoc()) {
+        // Same binding-order fallback for paged modes: the first Arrange can
+        // run before the document/mode slots settle.
+        pendingFitPage_ = false;
+        ApplyZoom(FitPageZoom());
+        scroll_ = 0;
+        PublishScroll();
     }
     const wui::Color bg = Get<wui::Color>(slotBackground_);
     ctx.FillRect(bounds_, bg.a > 0 ? wui::ResolveColor(bg, palette)
@@ -755,21 +803,13 @@ bool DocumentView::OnPointerWheel(float deltaLines) {
     }
     Layout();
     if (Mode() == 2) { // continuous: wheel scrolls the strip freely
-        wheelAccum_ = 0;
         ScrollBy(-deltaLines * 48.0f);
         return true;
     }
-    // Single / two-page: nudge the current page, then turn once the wheel
-    // accumulator passes the threshold (2 notches).
-    wheelAccum_ += deltaLines;
-    if (std::fabs(wheelAccum_) >= kWheelPageThreshold) {
-        SetPage(page_ + (wheelAccum_ < 0 ? PageStep() : -PageStep()));
-    } else {
-        scroll_ -= deltaLines * 16.0f;
-        PublishScroll();
-        Layout();
-        Invalidate(wui::AffectsRender);
-    }
+    // Single / two-page: one notch turns one page (a spread in two-page mode).
+    // Nudging the in-page offset first made the wheel look dead and left the
+    // scrollbar twitching on a page that should have fit whole anyway.
+    SetPage(page_ + (deltaLines < 0 ? PageStep() : -PageStep()));
     return true;
 }
 
@@ -822,7 +862,6 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
     if (writing_) return;
     if (slot == slotPage_) {
         page_ = std::max(1, static_cast<int>(value.num));
-        wheelAccum_ = 0;
         // TOC / page-number / search jumps must scroll to the page in continuous
         // mode, otherwise the view stays where it was and the click looks dead.
         ScrollToPage(page_);
@@ -830,6 +869,11 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
     } else if (slot == slotZoom_) {
         const float nz = static_cast<float>(value.num) > 0.05f ? static_cast<float>(value.num) : 1.0f;
         if (std::fabs(nz - zoom_) >= 0.001f) {
+            // A zoom chosen by the user wins until the next mode/document/resize.
+            if (!IsFlowDoc()) {
+                pendingFitWidth_ = false;
+                pendingFitPage_ = false;
+            }
             if (Mode() == 2) { // keep the reading position anchored
                 scroll_ *= nz / zoom_;
                 zoom_ = nz;
@@ -838,7 +882,6 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
                 zoom_ = nz;
                 scroll_ = 0;
             }
-            wheelAccum_ = 0;
         }
         Invalidate(wui::AffectsRender);
     } else if (slot == slotScroll_) {
@@ -852,16 +895,25 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
         // button in continuous mode jumps back to page 1.
         if (slot != slotTool_) {
             scroll_ = 0;
-            wheelAccum_ = 0;
         }
         // Switching to continuous mode (or opening a document while already in
         // it) re-fits the page width to the view, so a zoom picked for paged
         // reading -- or a zoom remembered from a maximized session -- does not
         // carry over oversized. Settled on the first paint after this. A
         // reflowable book needs none of it: it always fits the pane.
-        if (!IsFlowDoc()) {
-            if (slot == slotMode_ || slot == slotBook_) pendingFitWidth_ = true;
-            if (slot == slotMode_ && static_cast<int>(value.num) == 2) ApplyZoom(FitWidthZoom());
+        if (!IsFlowDoc() && (slot == slotMode_ || slot == slotBook_)) {
+            // Continuous fits width; paged modes fit the whole sheet so a page
+            // never arrives taller than the viewport with a stray scrollbar.
+            const bool paged = Mode() != 2;
+            pendingFitWidth_ = !paged;
+            pendingFitPage_ = paged;
+            if (paged) {
+                fittedWidth_ = bounds_.w;
+                fittedHeight_ = bounds_.h;
+                ApplyZoom(FitPageZoom());
+            } else {
+                ApplyZoom(FitWidthZoom());
+            }
         }
         // The reset above would otherwise undo the page jump that arrived earlier
         // in the binding order (PageIndex before ViewMode on a restored session).

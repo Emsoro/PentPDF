@@ -12,6 +12,7 @@ struct RecentEntry {
     std::wstring path;
     int page = 1;
     double zoom = 1.0;
+    int viewMode = 0; // browsing mode this file was last read in
 };
 
 class SettingsStore {
@@ -39,8 +40,8 @@ public:
     static constexpr size_t kMaxRecents = 20;
     // Moves the path to the front of the recents list, updating or creating its
     // entry; drops the oldest entries beyond the cap.
-    void TouchRecent(const std::wstring& path, int page, double zoom);
-    bool FindRecent(const std::wstring& path, int& page, double& zoom) const;
+    void TouchRecent(const std::wstring& path, int page, double zoom, int viewMode);
+    bool FindRecent(const std::wstring& path, int& page, double& zoom, int& viewMode) const;
 
 private:
     static std::wstring directory_;

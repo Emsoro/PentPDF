@@ -71,6 +71,7 @@ bool SettingsStore::Load() {
                 e.path = wui::Utf8ToWide(j.value("path", ""));
                 e.page = std::max(1, j.value("page", 1));
                 e.zoom = j.value("zoom", 1.0);
+                e.viewMode = std::clamp(j.value("viewMode", viewMode), 0, 2);
                 if (!e.path.empty()) recents.push_back(std::move(e));
                 if (recents.size() >= kMaxRecents) break;
             }
@@ -102,6 +103,7 @@ bool SettingsStore::Save() {
             {"path", wui::WideToUtf8(e.path)},
             {"page", e.page},
             {"zoom", e.zoom},
+            {"viewMode", e.viewMode},
         });
     }
     root["recents"] = std::move(list);
@@ -112,13 +114,14 @@ bool SettingsStore::Save() {
     return WriteAll(directory_ + L"\\settings.json", root.dump(2));
 }
 
-void SettingsStore::TouchRecent(const std::wstring& path, int page, double zoom) {
+void SettingsStore::TouchRecent(const std::wstring& path, int page, double zoom, int viewMode) {
     if (path.empty()) return;
     const std::wstring key = NormalizePath(path);
     for (auto& e : recents) {
         if (NormalizePath(e.path) == key) {
             e.page = std::max(1, page);
             e.zoom = zoom;
+            e.viewMode = std::clamp(viewMode, 0, 2);
             std::rotate(recents.begin(), recents.begin() + (&e - recents.data()),
                         recents.begin() + (&e - recents.data()) + 1);
             return;
@@ -128,16 +131,18 @@ void SettingsStore::TouchRecent(const std::wstring& path, int page, double zoom)
     e.path = path;
     e.page = std::max(1, page);
     e.zoom = zoom;
+    e.viewMode = std::clamp(viewMode, 0, 2);
     recents.insert(recents.begin(), std::move(e));
     while (recents.size() > kMaxRecents) recents.pop_back();
 }
 
-bool SettingsStore::FindRecent(const std::wstring& path, int& page, double& zoom) const {
+bool SettingsStore::FindRecent(const std::wstring& path, int& page, double& zoom, int& viewMode) const {
     const std::wstring key = NormalizePath(path);
     for (const auto& e : recents) {
         if (NormalizePath(e.path) == key) {
             page = e.page;
             zoom = e.zoom;
+            viewMode = e.viewMode;
             return true;
         }
     }

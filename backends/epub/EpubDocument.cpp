@@ -103,12 +103,20 @@ bool ReadZip(const std::wstring& path, std::map<std::string, std::string>& files
         const size_t data = local + 30 + lName + lExtra;
         if (data > bytes.size() || comp > bytes.size() - data) continue;
 
+        // Bound each allocation by the remaining total budget instead of an
+        // arbitrary per-entry cap: real books often embed a font larger than
+        // 16 MB while still staying far below the overall limit.
+        const size_t remaining = total < kMaxUncompressed ? kMaxUncompressed - total : 0;
         std::string content;
         if (method == 0) {
+            if (comp > remaining) {
+                error = L"EPUB expands beyond the size limit";
+                return false;
+            }
             content.assign(reinterpret_cast<const char*>(&bytes[data]), comp);
         } else if (method == 8) {
-            if (uncomp > 16u * 1024u * 1024u) {
-                error = L"EPUB contains an oversized entry";
+            if (uncomp > remaining) {
+                error = L"EPUB expands beyond the size limit";
                 return false;
             }
             content.resize(uncomp);

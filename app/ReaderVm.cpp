@@ -197,6 +197,12 @@ ReaderVm::ReaderVm()
         if (!switching_) SaveReadingPosition();
         RefreshStatus();
     });
+    Watch(ViewMode, [this](const wui::Value&) {
+        // Mode is part of the active file's reading position, not just a global
+        // toolbar choice: save it so each tab can restore its own view.
+        if (!switching_) SaveReadingPosition();
+        RefreshStatus();
+    });
     Watch(TabSelectedIndex, [this](const wui::Value& v) { OnTabSelectedIndex(v); });
     Watch(TocVisible, [this](const wui::Value& v) {
         settings_.tocVisible = v.flag;
@@ -295,7 +301,8 @@ void ReaderVm::SaveReadingPosition() {
     if (activeTab_ < 0 || activeTab_ >= static_cast<int>(states_.size())) return;
     auto book = CurrentBook();
     if (!book || !book->doc) return;
-    settings_.TouchRecent(states_[activeTab_]->path, PageIndex.Get(), Zoom.Get());
+    settings_.TouchRecent(states_[activeTab_]->path, PageIndex.Get(), Zoom.Get(),
+                          ViewMode.Get());
     settings_.Save();
 }
 
@@ -337,6 +344,7 @@ void ReaderVm::ActivateTab(int index) {
     PageNumberText.Set(std::to_wstring(state->page));
     Zoom.Set(state->zoom);
     ViewMode.Set(state->viewMode);
+    settings_.viewMode = state->viewMode;
     ScrollOffset.Set(0.0);
     SelectionText.Set(L"");
     SelectionSeq.Set(0);
@@ -548,12 +556,13 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     state->outline = std::make_shared<wui::ObservableList<OutlineNode>>();
     state->path = path;
     state->title = FileName(path);
-    // Resume this document's last reading position and zoom; a document never
-    // opened before starts at page 1. The browse mode is the user's current
-    // one -- a remembered global preference, not per-document.
+    // Resume this document's last reading position, zoom and browse mode; a
+    // document never opened before starts at page 1 in the current mode.
     int resumePage = 1;
     double resumeZoom = 1.0;
-    settings_.FindRecent(path, resumePage, resumeZoom);
+    int resumeMode = ViewMode.Get();
+    settings_.FindRecent(path, resumePage, resumeZoom, resumeMode);
+    resumeMode = std::clamp(resumeMode, 0, 2);
     resumePage = std::clamp(resumePage, 1, std::max(1, doc->PageCount()));
     // Older builds stored the EPUB width fit (often ~50%) as the zoom; that value
     // means "shrink the page" now, so a reflowable book starts at 100% instead.
@@ -561,7 +570,7 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     resumeZoom = resumeZoom > 0 ? resumeZoom : 1.0;
     state->page = resumePage;
     state->zoom = resumeZoom;
-    state->viewMode = ViewMode.Get();
+    state->viewMode = resumeMode;
     state->dirty = false;
 
     std::function<void(const std::shared_ptr<OutlineNode>&)> addBranch =
@@ -590,7 +599,7 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     ActivateTab(static_cast<int>(states_.size()) - 1);
     // Record the document in recents right away, and in the session only when
     // this is a real open rather than a restore in progress.
-    settings_.TouchRecent(path, resumePage, resumeZoom);
+    settings_.TouchRecent(path, resumePage, resumeZoom, state->viewMode);
     if (!restoringSession_) SaveOpenDocuments();
     return true;
 }
@@ -721,6 +730,8 @@ void ReaderVm::ApplyBookStyles() {
 
 void ReaderVm::SetViewMode(int mode) {
     const int m = std::clamp(mode, 0, 2);
+    if (activeTab_ >= 0 && activeTab_ < static_cast<int>(states_.size()))
+        states_[activeTab_]->viewMode = m;
     ViewMode.Set(m);
     ModeHint.Set(m == 0 ? L"单页" : m == 1 ? L"双页" : L"连续滚动");
     RefreshStatus();

@@ -371,7 +371,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                         check.Load();
                         const bool recentOk = !check.recents.empty() &&
                                               check.recents.front().path == fixture &&
-                                              check.recents.front().page == resumePage;
+                                              check.recents.front().page == resumePage &&
+                                              check.recents.front().viewMode == 2;
                         const bool modeOk = check.viewMode == 2;
                         const bool sideOk = !check.tocVisible && check.sideTabIndex == 1;
                         g_fixtureNote += L", settings=" + std::to_wstring(recentOk && modeOk) +
@@ -596,6 +597,45 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 root->ForceLayout(wui::Size{800, 480});
                 g_fixtureNote += L", pageResumeScroll=" +
                                  std::to_wstring(g_vm->ScrollOffset.Get() > 0.0);
+
+                // Switching a PDF from continuous to single must fit the whole
+                // sheet, not keep the wider continuous zoom and grow a bar.
+                g_vm->TabSelectedIndex.Set(0);
+                root->ForceLayout(wui::Size{800, 480});
+                const double zoomBeforePaged = g_vm->Zoom.Get();
+                g_vm->ViewMode.Set(0);
+                root->ForceLayout(wui::Size{800, 480});
+                const bool pagedFitApplied =
+                    g_vm->Zoom.Get() < zoomBeforePaged - 0.01 &&
+                    g_vm->ScrollOffset.Get() < 0.5;
+
+                // Paged modes must turn on a single wheel notch; the old nudge
+                // accumulator made the wheel look dead and twitched the bar.
+                g_vm->TabSelectedIndex.Set(2);
+                g_vm->PageIndex.Set(1);
+                root->ForceLayout(wui::Size{800, 480});
+                g_vm->ViewMode.Set(0);
+                const int wheelBefore = g_vm->PageIndex.Get();
+                g_readerView->OnPointerWheel(-3.0f);
+                g_fixtureNote += L", pagedFit=" +
+                                 std::to_wstring(pagedFitApplied) +
+                                 L", wheelPage=" +
+                                 std::to_wstring(g_vm->PageIndex.Get() != wheelBefore);
+
+                // Mode buttons must follow the active tab, which may keep a
+                // different browsing mode from the tab opened before it.
+                g_vm->TabSelectedIndex.Set(0);
+                g_vm->SetViewMode(0);
+                g_vm->TabSelectedIndex.Set(1);
+                g_vm->SetViewMode(2);
+                g_vm->TabSelectedIndex.Set(0);
+                const bool menuSingle = g_vm->SingleModeActive.Get() &&
+                                        !g_vm->ContinuousModeActive.Get();
+                g_vm->TabSelectedIndex.Set(1);
+                const bool menuContinuous = g_vm->ContinuousModeActive.Get() &&
+                                            !g_vm->SingleModeActive.Get();
+                g_fixtureNote += L", tabModeMenu=" +
+                                 std::to_wstring(menuSingle && menuContinuous);
                 g_vm->TabSelectedIndex.Set(previousTab);
             }
         }
