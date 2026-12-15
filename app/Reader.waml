@@ -123,7 +123,7 @@
 
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="res:svg/401" Width="12" Height="12"
+              <SvgImage Source="res:svg/401" Width="12" Height="12" Foreground="TextPrimary"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Style="{StaticResource FocuslessIcon}"
@@ -134,7 +134,7 @@
                        Padding="0,0,0,4" TextAlignment="Center" VerticalAlignment="Center"/>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="res:svg/402" Width="12" Height="12"
+              <SvgImage Source="res:svg/402" Width="12" Height="12" Foreground="TextPrimary"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Style="{StaticResource FocuslessIcon}"
@@ -145,7 +145,7 @@
 
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="res:svg/403" Width="12" Height="12"
+              <SvgImage Source="res:svg/403" Width="12" Height="12" Foreground="TextPrimary"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Style="{StaticResource FocuslessIcon}"
@@ -168,7 +168,7 @@
             </StackPanel>
             <Grid Width="26" Height="26">
               <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"/>
-              <SvgImage Source="res:svg/404" Width="12" Height="12"
+              <SvgImage Source="res:svg/404" Width="12" Height="12" Foreground="TextPrimary"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="26" Height="26" CornerRadius="6"
                       Style="{StaticResource FocuslessIcon}"
@@ -190,7 +190,7 @@
                   Visibility="{Binding SearchActive, Converter=BoolToVisibility}">
               <Border Width="28" Height="28" CornerRadius="6" Background="ControlFill"
                       BorderBrush="CardBorder" BorderThickness="1"/>
-              <SvgImage Source="res:svg/412" Width="18" Height="18"
+              <SvgImage Source="res:svg/412" Width="18" Height="18" Foreground="TextPrimary"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="28" Height="28" CornerRadius="6"
                       Style="{StaticResource FocuslessIcon}" Padding="0"
@@ -201,7 +201,7 @@
                   Visibility="{Binding SearchActive, Converter=BoolToVisibility}">
               <Border Width="28" Height="28" CornerRadius="6" Background="ControlFill"
                       BorderBrush="CardBorder" BorderThickness="1"/>
-              <SvgImage Source="res:svg/413" Width="18" Height="18"
+              <SvgImage Source="res:svg/413" Width="18" Height="18" Foreground="TextPrimary"
                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Button Content="" Width="28" Height="28" CornerRadius="6"
                       Style="{StaticResource FocuslessIcon}" Padding="0"
@@ -240,10 +240,10 @@
             <Grid ColumnDefinitions="40,*">
               <Grid Grid.Column="0" Width="28" Height="28" Margin="12,0,0,0"
                     HorizontalAlignment="Left" VerticalAlignment="Center">
-                <SvgImage Source="res:svg/414" Width="18" Height="18"
+                <SvgImage Source="res:svg/414" Width="18" Height="18" Foreground="TextPrimary"
                           HorizontalAlignment="Center" VerticalAlignment="Center"
                           Visibility="{Binding TocVisible, Converter=BoolToVisibilityInverted}"/>
-                <SvgImage Source="res:svg/415" Width="18" Height="18"
+                <SvgImage Source="res:svg/415" Width="18" Height="18" Foreground="TextPrimary"
                           HorizontalAlignment="Center" VerticalAlignment="Center"
                           Visibility="{Binding TocVisible, Converter=BoolToVisibility}"/>
                 <Button Content="" Width="28" Height="28" CornerRadius="6"
@@ -276,7 +276,7 @@
                 Visibility="{Binding TocTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
                     BorderThickness="0"/>
-            <SvgImage Source="res:svg/408" Width="16" Height="16"
+            <SvgImage Source="res:svg/408" Width="16" Height="16" Foreground="TextPrimary"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
@@ -286,7 +286,7 @@
                 Visibility="{Binding TocTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
                     BorderThickness="0"/>
-            <SvgImage Source="res:svg/409" Width="16" Height="16"
+            <SvgImage Source="res:svg/409" Width="16" Height="16" Foreground="TextPrimary"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
@@ -296,7 +296,7 @@
                 Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
                     BorderThickness="0"/>
-            <SvgImage Source="res:svg/410" Width="16" Height="16"
+            <SvgImage Source="res:svg/410" Width="16" Height="16" Foreground="TextPrimary"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
@@ -306,7 +306,7 @@
                 Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
                     BorderThickness="0"/>
-            <SvgImage Source="res:svg/411" Width="16" Height="16"
+            <SvgImage Source="res:svg/411" Width="16" Height="16" Foreground="TextPrimary"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
@@ -316,7 +316,7 @@
                 Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">
             <Border Width="26" Height="26" CornerRadius="6" Background="CardBackground"
                     BorderThickness="0"/>
-            <SvgImage Source="res:svg/416" Width="16" Height="16"
+            <SvgImage Source="res:svg/416" Width="16" Height="16" Foreground="TextPrimary"
                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
             <Button Content="" Width="26" Height="26" CornerRadius="6"
                     Style="{StaticResource FocuslessIcon}" Background="#00000000"
@@ -325,7 +325,7 @@
         </StackPanel>
         <OutlineView x:Name="SideOutline" Grid.Row="1" Margin="4,2"
                      ItemHeight="24" Indent="14" FontSize="11"
-                     Background="ControlFill" SelectionFill="CardBackground"
+                     Background="CardBackground" SelectionFill="ControlFillPressed"
                      Visibility="{Binding TocTabActive, Converter=BoolToVisibility}"/>
         <ScrollViewer x:Name="SideAnnotationScroll" Grid.Row="1" ShowScrollBar="True"
                       Visibility="{Binding AnnotTabActive, Converter=BoolToVisibility}">

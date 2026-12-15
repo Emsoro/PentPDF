@@ -1,6 +1,6 @@
 # PentPDF
 
-**版本：1.3.0.0**
+**版本：1.3.2.0**
 
 基于 [Werfs](D:\Cplusplus\Werfs)（WAML + C++20 + MVVM 自绘框架）和 **PDFium 静态库**的单文件 PDF 阅读器，界面与交互参考 SumatraPDF。
 
