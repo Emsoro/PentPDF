@@ -3,7 +3,13 @@
      borderless page-drawn title bar, one compact toolbar, one merged tab strip,
      left SideView TabView with a 34px collapsed rail, right DocumentView. -->
 <Page Background="AppBackground" Padding="0">
-  <Grid RowDefinitions="38,Auto,*" RowSpacing="0">
+  <!-- Outer single-cell grid so full-window overlays (the About card) can
+       cover the title bar and toolbar and center against the whole page.
+       RowDefinitions/ColumnDefinitions are explicit: Werfs defaults an omitted
+       RowDefinitions to "Auto" (unlike WPF), which would size the row to the
+       content instead of the window. -->
+  <Grid RowDefinitions="*" ColumnDefinitions="*">
+    <Grid RowDefinitions="38,Auto,*" RowSpacing="0">
 
     <!-- Compact icon buttons stay keyboard-activatable but do not keep a focus ring. -->
     <Style x:Key="FocuslessIcon" TargetType="Button">
@@ -218,6 +224,8 @@
             </Border>
             <Button Content="◐ 主题" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
                     Command="{Binding ThemeCommand}"/>
+            <Button Content="ⓘ 关于" Height="28" CornerRadius="6" FontSize="11" Background="CardBackground" Foreground="TextPrimary" BorderThickness="0"
+                    Command="{Binding AboutCommand}"/>
           </StackPanel>
         </Grid>
       </StackPanel>
@@ -394,6 +402,52 @@
             <Button Content="保存" Height="28" CornerRadius="6" FontSize="11"
                     Background="Accent" Foreground="TextOnAccent" BorderThickness="0"
                     Command="{Binding NoteSaveCommand}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+    </Grid>
+
+    <!-- About card: version, website and the background apps.json update check.
+         "下载更新" only shows once a newer version is known and opens the
+         download URL in the default browser. Sibling of the main grid in the
+         outer single-cell grid: spanning the Auto toolbar row here made that
+         row grow to half the window height and pushed the card off center.
+         RowDefinitions/ColumnDefinitions must be "*" so the mask and card
+         fill/center in the whole window (Werfs defaults an omitted
+         RowDefinitions to Auto). -->
+    <Grid RowDefinitions="*" ColumnDefinitions="*"
+          Visibility="{Binding AboutOpen, Converter=BoolToVisibility}">
+      <Border Background="#66000000"/>
+      <Border Width="440" CornerRadius="10" Background="CardBackground"
+              BorderThickness="0" Padding="20"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="10">
+          <TextBlock Text="PentPDF" FontSize="18" FontWeight="Bold"
+                     Foreground="TextPrimary"/>
+          <TextBlock Text="{Binding AboutVersionText}" FontSize="12"
+                     Foreground="TextSecondary"/>
+          <TextBlock Text="基于 Werfs（WAML + C++20 + MVVM）与 PDFium 静态库的单文件 PDF / EPUB 阅读器。"
+                     FontSize="12" Foreground="TextSecondary" TextWrapping="Wrap"/>
+          <Button Content="官网 www.emsoro.cn" Height="24" Padding="0" FontSize="12"
+                  Background="#00000000" Foreground="Accent" BorderThickness="0"
+                  HorizontalAlignment="Left"
+                  Command="{Binding AboutWebsiteCommand}"/>
+          <Border Height="1" Background="CardBorder"/>
+          <Grid ColumnDefinitions="1*,Auto">
+            <TextBlock Grid.Column="0" Text="{Binding AboutStatusText}" FontSize="12"
+                       Foreground="TextSecondary" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="下载更新" Height="28" CornerRadius="6"
+                    FontSize="11" Background="Accent" Foreground="TextOnAccent"
+                    BorderThickness="0"
+                    Visibility="{Binding AboutUpdateVisible, Converter=BoolToVisibility}"
+                    Command="{Binding AboutDownloadCommand}"/>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Content="关闭" Height="28" CornerRadius="6" FontSize="11"
+                    Background="CardBackground" Foreground="TextPrimary"
+                    BorderBrush="CardBorder" BorderThickness="1"
+                    Command="{Binding AboutCloseCommand}"/>
           </StackPanel>
         </StackPanel>
       </Border>

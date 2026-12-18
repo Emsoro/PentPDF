@@ -7,7 +7,9 @@
 #include "FileDialog.h"
 #include "Mvvm.h"
 #include "SettingsStore.h"
+#include "UpdateCheck.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -69,6 +71,17 @@ public:
     void MinimizeWindow();
     void ToggleMaximizeWindow();
     void CloseWindow();
+    // About card: opens, checks apps.json in the background and reports back
+    // through PollAboutUpdate() on the UI thread.
+    void OpenAbout();
+    void CloseAbout();
+    void DownloadUpdate();
+    void OpenWebsite();
+    bool PollAboutUpdate();
+    // Applies an update-check result to the About card (PollAboutUpdate and
+    // the headless selftest share this path).
+    void ApplyAboutResult(bool ok, bool newer, const std::wstring& version,
+                          const std::wstring& downloadUrl);
 
     // Test-friendly entry point: no dialog, no OS dependencies beyond PDFium.
     bool LoadPath(const std::wstring& path, std::wstring& error);
@@ -93,7 +106,7 @@ public:
     wui::ObservableProperty<bool> TocTabActive{"TocTabActive", true};
     wui::ObservableProperty<bool> AnnotTabActive{"AnnotTabActive", false};
 
-    wui::ObservableProperty<int> ViewMode{"ViewMode", 0};
+    wui::ObservableProperty<int> ViewMode{"ViewMode", 2};
     wui::ObservableProperty<int> PageIndex{"PageIndex", 1};
     wui::ObservableProperty<double> Zoom{"Zoom", 1.0};
     wui::ObservableProperty<double> ScrollOffset{"ScrollOffset", 0.0};
@@ -120,6 +133,11 @@ public:
     wui::ObservableProperty<std::wstring> ClosePromptMessage{"ClosePromptMessage"};
     wui::ObservableProperty<bool> ClosePromptOpen{"ClosePromptOpen", false};
     wui::ObservableProperty<int> ClosePromptResult{"ClosePromptResult", -1};
+
+    wui::ObservableProperty<bool> AboutOpen{"AboutOpen", false};
+    wui::ObservableProperty<std::wstring> AboutVersionText{"AboutVersionText", L"版本 1.3.4.0"};
+    wui::ObservableProperty<std::wstring> AboutStatusText{"AboutStatusText", L"正在检查更新…"};
+    wui::ObservableProperty<bool> AboutUpdateVisible{"AboutUpdateVisible", false};
 
     wui::ObservableProperty<std::wstring> ActivePath{"ActivePath"};
     wui::ObservableProperty<std::wstring> DocumentTitle{"DocumentTitle"};
@@ -212,6 +230,10 @@ public:
     wui::ObservableProperty<wui::RefPtr> DeleteAnnotationCommand{"DeleteAnnotationCommand"};
     wui::ObservableProperty<wui::RefPtr> ClearAllAnnotationsCommand{"ClearAllAnnotationsCommand"};
     wui::ObservableProperty<wui::RefPtr> ThemeCommand{"ThemeCommand"};
+    wui::ObservableProperty<wui::RefPtr> AboutCommand{"AboutCommand"};
+    wui::ObservableProperty<wui::RefPtr> AboutCloseCommand{"AboutCloseCommand"};
+    wui::ObservableProperty<wui::RefPtr> AboutDownloadCommand{"AboutDownloadCommand"};
+    wui::ObservableProperty<wui::RefPtr> AboutWebsiteCommand{"AboutWebsiteCommand"};
     wui::ObservableProperty<wui::RefPtr> MinimizeCommand{"MinimizeCommand"};
     wui::ObservableProperty<wui::RefPtr> MaximizeCommand{"MaximizeCommand"};
     wui::ObservableProperty<wui::RefPtr> CloseWindowCommand{"CloseWindowCommand"};
@@ -232,7 +254,7 @@ private:
         std::wstring path;
         std::wstring title;
         int page = 1;
-        int viewMode = 0;
+        int viewMode = 2;
         double zoom = 1.0;
         bool dirty = false;
     };
@@ -303,6 +325,15 @@ private:
     bool styleBusy_ = false;
     bool searchPending_ = false;
     std::chrono::steady_clock::time_point searchChangedAt_{};
+
+    // About card background check. The worker thread owns a shared probe;
+    // PollAboutUpdate() picks the result up on the UI thread.
+    struct AboutProbe {
+        std::atomic<bool> done{false};
+        update::UpdateResult result;
+    };
+    std::shared_ptr<AboutProbe> aboutProbe_;
+    std::wstring aboutDownloadUrl_;
 
     // Active pen styles. Kept as plain values so no extra ValueCodec is needed;
     // ApplyBookStyles() pushes them into every newly activated Book.

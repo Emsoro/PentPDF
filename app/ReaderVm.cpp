@@ -5,10 +5,13 @@
 #include "TextInput.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cwctype>
+#include <iterator>
+#include <thread>
 
 #define REG(name) Make(#name, name)
 
@@ -20,6 +23,7 @@ constexpr int kToolPan = 1;
 constexpr int kToolHighlight = 2;
 constexpr int kToolNote = 3;
 constexpr int kToolInk = 4;
+constexpr wchar_t kAppVersion[] = L"1.3.4.0";
 
 // Palettes shared by the second toolbar row. Highlights are drawn translucent,
 // notes/ink at full opacity; the exact ARGB is stored in the sidecar.
@@ -57,6 +61,7 @@ ReaderVm::ReaderVm()
     REG(NoteDialogOpen); REG(NoteDialogResult);
     REG(CloseRequested); REG(ClosePromptMessage); REG(ClosePromptOpen);
     REG(ClosePromptResult);
+    REG(AboutOpen); REG(AboutVersionText); REG(AboutStatusText); REG(AboutUpdateVisible);
     REG(ActivePath); REG(DocumentTitle); REG(StatusText); REG(StatusLabel);
     REG(PageText); REG(PageNumberText); REG(PageTotalText); REG(ZoomText); REG(AnnotationCountText); REG(ModeHint);
     REG(AnnotationTabText); REG(ToolStatusText);
@@ -86,6 +91,8 @@ ReaderVm::ReaderVm()
     REG(EditNoteCommand);
     REG(NoteSaveCommand); REG(NoteCancelCommand);
     REG(DeleteAnnotationCommand); REG(ClearAllAnnotationsCommand); REG(ThemeCommand);
+    REG(AboutCommand); REG(AboutCloseCommand); REG(AboutDownloadCommand);
+    REG(AboutWebsiteCommand);
     REG(MinimizeCommand); REG(MaximizeCommand); REG(CloseWindowCommand);
     REG(SelectToolCommand); REG(PanToolCommand); REG(HighlightToolCommand); REG(NoteToolCommand); REG(InkToolCommand);
     REG(SelectTocCommand); REG(SelectAnnotationsCommand);
@@ -116,6 +123,10 @@ ReaderVm::ReaderVm()
     BindCommand("DeleteAnnotation", DeleteAnnotationCommand, [this] { DeleteAnnotation(); });
     BindCommand("ClearAllAnnotations", ClearAllAnnotationsCommand, [this] { ClearAllAnnotations(); });
     BindCommand("Theme", ThemeCommand, [this] { ToggleTheme(); });
+    BindCommand("About", AboutCommand, [this] { OpenAbout(); });
+    BindCommand("AboutClose", AboutCloseCommand, [this] { CloseAbout(); });
+    BindCommand("AboutDownload", AboutDownloadCommand, [this] { DownloadUpdate(); });
+    BindCommand("AboutWebsite", AboutWebsiteCommand, [this] { OpenWebsite(); });
     BindCommand("MinimizeWindow", MinimizeCommand, [] {
         if (HWND hwnd = GetActiveWindow()) ShowWindow(hwnd, SW_MINIMIZE);
     });
@@ -557,10 +568,10 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     state->path = path;
     state->title = FileName(path);
     // Resume this document's last reading position, zoom and browse mode; a
-    // document never opened before starts at page 1 in the current mode.
+    // document never opened before starts at page 1 in continuous mode.
     int resumePage = 1;
     double resumeZoom = 1.0;
-    int resumeMode = ViewMode.Get();
+    int resumeMode = 2;
     settings_.FindRecent(path, resumePage, resumeZoom, resumeMode);
     resumeMode = std::clamp(resumeMode, 0, 2);
     resumePage = std::clamp(resumePage, 1, std::max(1, doc->PageCount()));
@@ -1012,6 +1023,73 @@ void ReaderVm::ToggleMaximizeWindow() {
 void ReaderVm::CloseWindow() {
     // WM_CLOSE, not DestroyWindow: the host still owns placement and onClosing.
     if (HWND hwnd = GetActiveWindow()) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+}
+
+void ReaderVm::OpenAbout() {
+    AboutOpen.Set(true);
+    AboutStatusText.Set(L"正在检查更新…");
+    AboutUpdateVisible.Set(false);
+    aboutDownloadUrl_.clear();
+    auto probe = std::make_shared<AboutProbe>();
+    aboutProbe_ = probe;
+    std::thread([probe]() {
+        const int length = ::WideCharToMultiByte(CP_UTF8, 0, kAppVersion,
+                                                 static_cast<int>(std::size(kAppVersion) - 1),
+                                                 nullptr, 0, nullptr, nullptr);
+        std::string narrow(static_cast<std::size_t>(length > 0 ? length : 0), '\0');
+        if (length > 0) {
+            ::WideCharToMultiByte(CP_UTF8, 0, kAppVersion,
+                                  static_cast<int>(std::size(kAppVersion) - 1), narrow.data(),
+                                  length, nullptr, nullptr);
+        }
+        probe->result = update::CheckAppUpdate(update::SelfAppId(), narrow);
+        probe->done.store(true, std::memory_order_release);
+    }).detach();
+}
+
+void ReaderVm::CloseAbout() {
+    AboutOpen.Set(false);
+    aboutProbe_.reset();
+    AboutUpdateVisible.Set(false);
+    aboutDownloadUrl_.clear();
+}
+
+void ReaderVm::ApplyAboutResult(bool ok, bool newer, const std::wstring& version,
+                                const std::wstring& downloadUrl) {
+    if (!ok) {
+        AboutStatusText.Set(L"检查更新失败");
+        AboutUpdateVisible.Set(false);
+        aboutDownloadUrl_.clear();
+    } else if (newer) {
+        AboutStatusText.Set(L"发现新版本 " + version);
+        AboutUpdateVisible.Set(true);
+        aboutDownloadUrl_ = downloadUrl;
+    } else {
+        AboutStatusText.Set(L"已是最新版本");
+        AboutUpdateVisible.Set(false);
+        aboutDownloadUrl_.clear();
+    }
+}
+
+bool ReaderVm::PollAboutUpdate() {
+    if (!aboutProbe_ || !aboutProbe_->done.load(std::memory_order_acquire)) return false;
+    const update::UpdateResult result = aboutProbe_->result;
+    aboutProbe_.reset();
+    if (!AboutOpen.Get()) return false;
+    ApplyAboutResult(result.ok, result.newer, result.version, result.downloadUrl);
+    return true;
+}
+
+void ReaderVm::DownloadUpdate() {
+    if (!aboutDownloadUrl_.empty()) {
+        ::ShellExecuteW(nullptr, L"open", aboutDownloadUrl_.c_str(), nullptr, nullptr,
+                        SW_SHOWNORMAL);
+    }
+}
+
+void ReaderVm::OpenWebsite() {
+    ::ShellExecuteW(nullptr, L"open", L"https://www.emsoro.cn", nullptr, nullptr,
+                    SW_SHOWNORMAL);
 }
 
 void ReaderVm::CopySelection() {

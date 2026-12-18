@@ -12,7 +12,7 @@ struct RecentEntry {
     std::wstring path;
     int page = 1;
     double zoom = 1.0;
-    int viewMode = 0; // browsing mode this file was last read in
+    int viewMode = 2; // browsing mode this file was last read in
 };
 
 class SettingsStore {
@@ -27,7 +27,7 @@ public:
     bool Load();
     bool Save();
 
-    int viewMode = 0;
+    int viewMode = 2; // continuous scrolling is the default for new documents
     bool isDark = false;
     bool tocVisible = true;   // left panel expanded across restarts
     int sideTabIndex = 0;     // last selected side pane: 0 = outline, 1 = annotations

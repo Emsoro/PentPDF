@@ -15,6 +15,8 @@ param(
     [string]$Target = 'release',
     [switch]$Clean,
     [switch]$Run,
+    [switch]$NoCcache,
+    [string]$CcacheDir = "",
     [string]$OutDir = $env:PENT_OUT
 )
 
@@ -87,6 +89,38 @@ $vcvars = Find-VcVars
 $env:VSLANG = '1033'
 foreach ($line in (cmd /c "call `"$vcvars`" >nul 2>&1 && set")) {
     if ($line -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
+}
+
+# ---------------------------------------------------------------------------
+# ccache (optional): caches MSVC objects outside build\ so -Clean keeps them.
+# Install with: winget install Ccache.Ccache. Pass -NoCcache to bypass it.
+# ---------------------------------------------------------------------------
+$Ccache = $null
+if (-not $NoCcache) {
+    $cc = Get-Command ccache -ErrorAction SilentlyContinue
+    if ($cc) {
+        $Ccache = $cc.Source
+    } else {
+        $candidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\ccache.exe'),
+            (Join-Path $env:ProgramFiles 'ccache\ccache.exe'),
+            (Join-Path $env:USERPROFILE 'scoop\shims\ccache.exe')
+        )
+        foreach ($candidate in $candidates) {
+            if (Test-Path -LiteralPath $candidate) { $Ccache = $candidate; break }
+        }
+    }
+    if ($Ccache) {
+        if (-not $CcacheDir) {
+            $CcacheDir = if ($env:CCACHE_DIR) { $env:CCACHE_DIR } else { Join-Path $ProjectDir '.ccache' }
+        }
+        New-Item -ItemType Directory -Force -Path $CcacheDir | Out-Null
+        $env:CCACHE_DIR = $CcacheDir
+        if (-not $env:CCACHE_MAXSIZE) { $env:CCACHE_MAXSIZE = '5G' }
+        Write-Host "ccache: $Ccache (cache: $CcacheDir)" -ForegroundColor DarkGray
+    } else {
+        Write-Warning 'ccache not found (install: winget install Ccache.Ccache); building without compiler cache.'
+    }
 }
 
 function Invoke-Tool {
@@ -194,13 +228,16 @@ $Defs = @(
     '/DLUNASVG_BUILD', '/DLUNASVG_BUILD_STATIC', '/DLUNASVG_DISABLE_LOAD_SYSTEM_FONTS',
     '/DPLUTOVG_BUILD', '/DPLUTOVG_BUILD_STATIC', '/DPLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD',
     '/DWUI_VERSION_MAJOR=1', '/DWUI_VERSION_MINOR=3',
-    '/DWUI_VERSION_PATCH=3', '/DWUI_VERSION_BUILD=0', '/DFPDF_STATIC'
+    '/DWUI_VERSION_PATCH=4', '/DWUI_VERSION_BUILD=0', '/DFPDF_STATIC'
 )
 
+# ccache cannot cache MSVC compiles that write PDB debug info per object (/Zi);
+# /Z7 embeds the debug info in the .obj and is cacheable.
+$DebugInfo = if ($Ccache) { '/Z7' } else { '/Zi' }
 if ($Target -eq 'debug') {
-    $Cfg = @('/MTd', '/Od', '/Zi', '/D_DEBUG', '/DWUI_WAML_LOOSE_FILES=1')
+    $Cfg = @('/MTd', '/Od', $DebugInfo, '/D_DEBUG', '/DWUI_WAML_LOOSE_FILES=1')
 } else {
-    $Cfg = @('/MT', '/O2', '/Zi', '/DNDEBUG')
+    $Cfg = @('/MT', '/O2', $DebugInfo, '/DNDEBUG')
 }
 $Common = @('/nologo', '/c', '/std:c++20', '/EHsc', '/utf-8', '/W3',
             '/permissive-', '/MP', '/FS', '/Zc:__cplusplus', '/Zc:preprocessor') + $Defs + $Includes
@@ -254,7 +291,11 @@ $Objects = @()
 foreach ($src in @($FrameworkSources) + @($SvgCpp) + @($SvgC) + @($AppSources)) {
     $obj = Get-ObjectPath -Source $src
     $Objects += $obj
-    Invoke-Tool 'cl' ($Common + $Cfg + @("/Fo$obj", $src))
+    if ($Ccache) {
+        Invoke-Tool $Ccache (@('cl') + $Common + $Cfg + @("/Fo$obj", $src))
+    } else {
+        Invoke-Tool 'cl' ($Common + $Cfg + @("/Fo$obj", $src))
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -264,7 +305,7 @@ $ResDir = Join-Path $ProjectDir 'app\resources'
 $ResObj = Join-Path $ObjDir 'pent.res'
 $VersionArgs = @(
     '/dWUI_VERSION_MAJOR=1', '/dWUI_VERSION_MINOR=3',
-    '/dWUI_VERSION_PATCH=3', '/dWUI_VERSION_BUILD=0'
+    '/dWUI_VERSION_PATCH=4', '/dWUI_VERSION_BUILD=0'
 )
 Invoke-Tool 'rc' (@('/nologo', "/fo$ResObj") + $VersionArgs + @(Join-Path $ResDir 'app.rc'))
 
@@ -278,12 +319,17 @@ if (-not (Test-Path -LiteralPath $ZLib)) { $ZLib = 'zlib.lib' }
 $Libs = @(
     $PdfLib, $ZLib, 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'ole32.lib',
     'shell32.lib', 'comctl32.lib', 'user32.lib', 'gdi32.lib',
-    'version.lib', 'advapi32.lib', 'uuid.lib'
+    'version.lib', 'advapi32.lib', 'uuid.lib', 'winhttp.lib'
 )
 Invoke-Tool 'link' (@('/nologo', '/SUBSYSTEM:WINDOWS', '/MACHINE:X64',
                       '/MANIFEST:EMBED', "/MANIFESTINPUT:$Manifest", "/OUT:$Exe") +
                     $Objects + @($ResObj) + $Libs)
 Write-Host "Built $Exe" -ForegroundColor Green
+
+if ($Ccache) {
+    Write-Host 'ccache stats:'
+    & $Ccache --show-stats
+}
 
 if ($Run) {
     Push-Location $OutDir

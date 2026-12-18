@@ -522,6 +522,58 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         }
     }
 
+    if (HasSwitch(L"--selftest")) {
+        // A document never opened before must start in continuous mode.
+        pent::ReaderVm fresh;
+        std::wstring freshError;
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        const std::wstring copyPath = std::wstring(tmpDir) + L"pentpdf_selftest_newfile.pdf";
+        bool continuousDefault = false;
+        const std::wstring freshFixture = FindFixture(L"sample.pdf");
+        if (!freshFixture.empty() &&
+            CopyFileW(freshFixture.c_str(), copyPath.c_str(), FALSE)) {
+            const bool loaded = fresh.LoadPath(copyPath, freshError);
+            continuousDefault = loaded && fresh.ViewMode.Get() == 2 &&
+                                fresh.ContinuousModeActive.Get() &&
+                                fresh.SingleModeActive.Get() == false;
+            DeleteFileW(copyPath.c_str());
+        }
+        g_fixtureNote += L", defaultContinuous=" + std::to_wstring(continuousDefault);
+
+        // About card: opens in the checking state, applies update results and
+        // closes. CloseAbout drops the live network probe immediately so the
+        // selftest never waits on the catalog.
+        g_vm->OpenAbout();
+        const bool aboutOpened = g_vm->AboutOpen.Get() &&
+                                 g_vm->AboutStatusText.Get() == L"正在检查更新…" &&
+                                 !g_vm->AboutUpdateVisible.Get();
+        g_vm->CloseAbout();
+        const bool aboutClosed = !g_vm->AboutOpen.Get();
+        g_vm->ApplyAboutResult(true, true, L"9.9.9", L"https://www.emsoro.cn/assets/download/PentPDF.exe");
+        const bool aboutUpdate = g_vm->AboutStatusText.Get() == L"发现新版本 9.9.9" &&
+                                 g_vm->AboutUpdateVisible.Get();
+        g_vm->ApplyAboutResult(true, false, L"1.3.4", L"");
+        const bool aboutLatest = g_vm->AboutStatusText.Get() == L"已是最新版本" &&
+                                 !g_vm->AboutUpdateVisible.Get();
+        g_vm->ApplyAboutResult(false, false, L"", L"");
+        const bool aboutFailed = g_vm->AboutStatusText.Get() == L"检查更新失败";
+        const bool versionsOk = pent::update::CompareVersions("1.3.5", "1.3.4") > 0 &&
+                                pent::update::CompareVersions("1.3.4", "1.3.4") == 0 &&
+                                pent::update::CompareVersions("v1.3.10", "1.3.9") > 0;
+        std::vector<pent::update::AppInfo> apps;
+        const std::string catalog =
+            "{\"apps\":[{\"id\":\"pentpdf\",\"version\":\"1.3.4\","
+            "\"download\":\"https://www.emsoro.cn/assets/download/PentPDF.exe\"}]}";
+        const bool catalogOk = pent::update::ParseAppCatalog(catalog, apps) &&
+                               apps.size() == 1 && apps[0].version == "1.3.4" &&
+                               pent::update::ParseAppCatalog("{\"apps\":[", apps) == false;
+        g_fixtureNote += L", about=" +
+                         std::to_wstring(aboutOpened && aboutClosed && aboutUpdate &&
+                                         aboutLatest && aboutFailed) +
+                         L", update=" + std::to_wstring(versionsOk && catalogOk);
+    }
+
     sample::HostOptions options;
     options.resourceType = WAML_RESOURCE_TYPE;
     options.resourceId = IDR_WAML_PENT;
@@ -549,6 +601,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     options.onFrame = [](float) -> bool {
         bool changed = PumpPendingFiles();
         if (g_vm && g_vm->PumpSearch()) changed = true;
+        if (g_vm && g_vm->PollAboutUpdate()) changed = true;
         return changed;
     };
     options.onRootCreated = [](wui::Widget* root) {

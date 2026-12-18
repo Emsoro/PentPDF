@@ -59,7 +59,7 @@ bool SettingsStore::Load() {
     if (bytes.empty()) return true; // no settings yet: keep the defaults
     try {
         auto root = nlohmann::json::parse(bytes);
-        viewMode = std::clamp(root.value("viewMode", 0), 0, 2);
+        viewMode = std::clamp(root.value("viewMode", 2), 0, 2);
         isDark = root.value("isDark", false);
         tocVisible = root.value("tocVisible", true);
         sideTabIndex = std::clamp(root.value("sideTabIndex", 0), 0, 1);

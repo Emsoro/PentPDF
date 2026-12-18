@@ -36,6 +36,7 @@
 /build-verify/
 /vc140.pdb
 /third_party/cache/
+/.ccache/
 /design/wpf/bin/
 /design/wpf/obj/
 
