@@ -1,0 +1,14 @@
+{
+  "name": "pentpdf-docx-oracle",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Development-only DOCX layout oracle based on @docx-editor.dev/core (Apache-2.0). Not shipped with PentPdf.",
+  "scripts": {
+    "oracle": "node oracle.mjs"
+  },
+  "dependencies": {
+    "@docx-editor.dev/core": "2.46.0",
+    "fflate": "^0.8.4"
+  }
+}

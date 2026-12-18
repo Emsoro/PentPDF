@@ -14,6 +14,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <chrono>
 #include <deque>
 #include <cstdio>
 #include <functional>
@@ -26,11 +27,38 @@ namespace {
 std::shared_ptr<pent::ReaderVm> g_vm;
 std::unique_ptr<wui::IFileDialogService> g_dialogs;
 std::wstring g_fixtureNote;
+std::wstring g_docxSpanDump;
 std::deque<std::wstring> g_pendingFiles;
 wui::Widget* g_root = nullptr;
 wui::OutlineView* g_sideOutline = nullptr;
 pent::DocumentView* g_readerView = nullptr;
 std::unique_ptr<wui::IPropertyObserver> g_outlineObserver;
+
+// Minimal JSON string escaping for the development-only DOCX span dump.
+std::string JsonEscapeUtf8(const std::string& s) {
+    std::string out;
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\f': out += "\\f"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                static const char kHex[] = "0123456789abcdef";
+                out += "\\u00";
+                out += kHex[c >> 4];
+                out += kHex[c & 0xF];
+            } else {
+                out += static_cast<char>(c);
+            }
+        }
+    }
+    return out;
+}
 
 class PropertyRelay final : public wui::IPropertyObserver {
 public:
@@ -440,6 +468,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                 float spacedW = -1.0f, plainW = -1.0f;
                                 float tightTitleY = -1.0f, tightBodyY = -1.0f;
                                 float blankTitleY = -1.0f, blankBodyY = -1.0f;
+                                bool badLineStart = false, fallbackOk = false;
                                 for (int p = 1; p <= docxBook->doc->PageCount(); ++p) {
                                     auto page = docxBook->doc->RenderPage(p, 1.0f, 1.0f);
                                     if (!page) continue;
@@ -462,6 +491,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                             blankTitleY = span.rect.y;
                                         else if (span.text.rfind(L"空行对照正文B", 0) == 0)
                                             blankBodyY = span.rect.y;
+                                        if (span.index >= 0) {
+                                            if (span.text.rfind(L"，", 0) == 0 ||
+                                                span.text.rfind(L"。", 0) == 0 ||
+                                                span.text.rfind(L"、", 0) == 0 ||
+                                                span.text.rfind(L"；", 0) == 0 ||
+                                                span.text.rfind(L"：", 0) == 0 ||
+                                                span.text.rfind(L"？", 0) == 0 ||
+                                                span.text.rfind(L"！", 0) == 0)
+                                                badLineStart = true;
+                                            if (span.text.find(L"缺失字体回退测试") !=
+                                                    std::wstring::npos &&
+                                                !span.family.empty() &&
+                                                span.family != L"NoSuchFont-ZZ")
+                                                fallbackOk = true;
+                                        }
                                         if (span.italic || span.underline || span.strike ||
                                             span.background || !span.family.empty())
                                             ++styledSpans;
@@ -483,7 +527,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                                  std::to_wstring(spacedW > plainW + 8.0f) +
                                                  L", docxEmptyLine=" +
                                                  std::to_wstring((blankBodyY - blankTitleY) >
-                                                                 (tightBodyY - tightTitleY) + 8.0f);
+                                                                 (tightBodyY - tightTitleY) + 8.0f) +
+                                                 L", docxKinsoku=" +
+                                                 std::to_wstring(!badLineStart) +
+                                                 L", docxFallback=" +
+                                                 std::to_wstring(fallbackOk);
                                 auto docxOutline = std::dynamic_pointer_cast<
                                     wui::ObservableList<pent::OutlineNode>>(docxVm.Outline.Get());
                                 g_fixtureNote += L", docxOutline=" +
@@ -563,6 +611,189 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                                      L", docxPageRatio=" +
                                                      std::to_wstring(paperOk);
                                 }
+                                // python-mammoth regression corpus: 17 real DOCX
+                                // files covering comments, notes, strict OOXML,
+                                // pictures, lists, tables and character styles.
+                                static const wchar_t* kMammothFixtures[] = {
+                                    L"comments.docx", L"embedded-style-map.docx",
+                                    L"empty.docx", L"endnotes.docx",
+                                    L"external-picture.docx", L"footnote-hyperlink.docx",
+                                    L"footnotes.docx", L"simple-list.docx",
+                                    L"single-paragraph.docx", L"strict-format.docx",
+                                    L"strikethrough.docx", L"tables.docx",
+                                    L"text-box.docx", L"tiny-picture-target-base-relative.docx",
+                                    L"tiny-picture.docx", L"underline.docx",
+                                    L"utf8-bom.docx",
+                                };
+                                int mammothOpened = 0, mammothPages = 0;
+                                int mammothSemantic = 0, mammothTextBoxHits = 0;
+                                size_t mammothSpans = 0;
+                                std::wstring mammothDetail;
+                                g_docxSpanDump = L"[";
+                                for (const wchar_t* name : kMammothFixtures) {
+                                    const std::wstring fixtureName(name);
+                                    // A fixture passes semantic validation when its
+                                    // characteristic text survives into the span
+                                    // layer, or (for image-only files) when the
+                                    // layout emits a bitmap or placeholder box.
+                                    const wchar_t* expected = nullptr;
+                                    bool expectVisual = false;
+                                    if (fixtureName == L"comments.docx")
+                                        expected = L"Ouch";
+                                    else if (fixtureName == L"endnotes.docx" ||
+                                             fixtureName == L"footnotes.docx")
+                                        expected = L"tachyon";
+                                    else if (fixtureName == L"embedded-style-map.docx" ||
+                                             fixtureName == L"single-paragraph.docx")
+                                        expected = L"Walking on imported air";
+                                    else if (fixtureName == L"footnote-hyperlink.docx")
+                                        expected = L"Example";
+                                    else if (fixtureName == L"simple-list.docx")
+                                        expected = L"Banana";
+                                    else if (fixtureName == L"strict-format.docx")
+                                        expected = L"Test";
+                                    else if (fixtureName == L"strikethrough.docx")
+                                        expected = L"Salmon";
+                                    else if (fixtureName == L"tables.docx")
+                                        expected = L"Top left";
+                                    else if (fixtureName == L"text-box.docx")
+                                        expected = L"Datum plane";
+                                    else if (fixtureName == L"underline.docx")
+                                        expected = L"Sunset";
+                                    else if (fixtureName == L"utf8-bom.docx")
+                                        expected = L"byte order mark";
+                                    else if (fixtureName == L"external-picture.docx" ||
+                                             fixtureName == L"tiny-picture.docx" ||
+                                             fixtureName == L"tiny-picture-target-base-relative.docx")
+                                        expectVisual = true;
+
+                                    const std::wstring path = FindFixture(
+                                        (std::wstring(L"mammoth\\") + fixtureName).c_str());
+                                    pent::ReaderVm vm;
+                                    std::wstring err;
+                                    const bool ok = !path.empty() && vm.LoadPath(path, err);
+                                    int pages = 0;
+                                    size_t spans = 0, visuals = 0;
+                                    int textBoxHits = 0;
+                                    bool searched = false;
+                                    std::wstring allText;
+                                    if (ok) {
+                                        auto book = pent::AsBook(vm.Book.Get());
+                                        if (book && book->doc) {
+                                            pages = book->doc->PageCount();
+                                            for (int p = 1; p <= pages; ++p) {
+                                                auto pg = book->doc->RenderPage(p, 1.0f, 1.0f);
+                                                if (!pg) continue;
+                                                spans += pg->spans.size();
+                                                visuals += pg->images.size() + pg->boxes.size();
+                                                for (const auto& sp : pg->spans) {
+                                                    allText += sp.text;
+                                                    if (fixtureName == L"text-box.docx" &&
+                                                        sp.text.find(L"Datum plane") !=
+                                                            std::wstring::npos)
+                                                        ++textBoxHits;
+                                                    const std::string record =
+                                                        "{\"fixture\":\"" +
+                                                        JsonEscapeUtf8(wui::WideToUtf8(fixtureName)) +
+                                                        "\",\"page\":" + std::to_string(p) +
+                                                        ",\"pageW\":" + std::to_string(pg->w) +
+                                                        ",\"pageH\":" + std::to_string(pg->h) +
+                                                        ",\"text\":\"" +
+                                                        JsonEscapeUtf8(wui::WideToUtf8(sp.text)) +
+                                                        "\",\"x\":" + std::to_string(sp.rect.x) +
+                                                        ",\"y\":" + std::to_string(sp.rect.y) +
+                                                        ",\"w\":" + std::to_string(sp.rect.w) +
+                                                        ",\"h\":" + std::to_string(sp.rect.h) +
+                                                        ",\"fontSize\":" +
+                                                        std::to_string(sp.fontSize) + "},";
+                                                    g_docxSpanDump += wui::Utf8ToWide(record);
+                                                }
+                                            }
+                                            searched = !book->doc->SearchAll(L"a").empty() ||
+                                                       !book->doc->SearchAll(L" ").empty();
+                                            if (pages > 0)
+                                                book->doc->QuadsForRange(1, 0, 1);
+                                        }
+                                    }
+                                    bool semantic = false;
+                                    if (ok) {
+                                        ++mammothOpened;
+                                        mammothPages += pages;
+                                        mammothSpans += spans;
+                                        mammothTextBoxHits += textBoxHits;
+                                        if (fixtureName == L"empty.docx")
+                                            semantic = pages == 1 && spans == 0;
+                                        else if (expected)
+                                            semantic = allText.find(expected) != std::wstring::npos;
+                                        else if (expectVisual)
+                                            semantic = visuals > 0;
+                                        if (semantic) ++mammothSemantic;
+                                    }
+                                    mammothDetail += L"," + fixtureName + L"=" +
+                                        std::to_wstring(ok ? 1 : 0) + L"/" +
+                                        std::to_wstring(pages) + L"/" +
+                                        std::to_wstring(spans) +
+                                        (ok && searched ? L"/s" : L"") +
+                                        (ok ? (semantic ? L"/y" : L"/x") : L"") +
+                                        (fixtureName == L"text-box.docx"
+                                             ? L"/t" + std::to_wstring(textBoxHits) : L"");
+                                }
+                                g_fixtureNote += L", mammoth=" +
+                                    std::to_wstring(mammothOpened) + L"/17" +
+                                    L", mammothSemantic=" + std::to_wstring(mammothSemantic) +
+                                    L"/17" +
+                                    L", mammothPages=" + std::to_wstring(mammothPages) +
+                                    L", mammothSpans=" + std::to_wstring(mammothSpans) +
+                                    L", mammothTextBox=" +
+                                    std::to_wstring(mammothTextBoxHits) +
+                                    mammothDetail;
+                                if (!g_docxSpanDump.empty() && g_docxSpanDump.back() == L',')
+                                    g_docxSpanDump.pop_back();
+                                g_docxSpanDump += L"]";
+                                // M3: a 200-page document must open and reach
+                                // its last page without a second parse.
+                                const std::wstring big = FindFixture(L"big.docx");
+                                if (!big.empty()) {
+                                    using clock = std::chrono::steady_clock;
+                                    const auto t0 = clock::now();
+                                    pent::ReaderVm bigVm;
+                                    std::wstring bigError;
+                                    const bool opened = bigVm.LoadPath(big, bigError);
+                                    const auto t1 = clock::now();
+                                    auto bigBook = pent::AsBook(bigVm.Book.Get());
+                                    const int bigPages = bigBook && bigBook->doc
+                                        ? bigBook->doc->PageCount() : 0;
+                                    if (bigPages > 0 && bigBook->doc)
+                                        bigBook->doc->RenderPage(bigPages, 1.0f, 1.0f);
+                                    const auto t2 = clock::now();
+                                    const auto openMs = std::chrono::duration_cast<
+                                        std::chrono::milliseconds>(t1 - t0).count();
+                                    const auto lastMs = std::chrono::duration_cast<
+                                        std::chrono::milliseconds>(t2 - t1).count();
+                                    g_fixtureNote += L", docxBig=" +
+                                        std::to_wstring(opened && bigPages >= 190) +
+                                        L"/" + std::to_wstring(bigPages) +
+                                        L"/" + std::to_wstring(openMs) +
+                                        L"/" + std::to_wstring(lastMs);
+                                }
+                                const auto rejectedAs = [](const wchar_t* fixture,
+                                                           const wchar_t* needle) {
+                                    const std::wstring path = FindFixture(fixture);
+                                    if (path.empty()) return false;
+                                    pent::ReaderVm vm;
+                                    std::wstring err;
+                                    return !vm.LoadPath(path, err) &&
+                                           err.find(needle) != std::wstring::npos;
+                                };
+                                g_fixtureNote += L", docxEmpty=" +
+                                    std::to_wstring(rejectedAs(L"empty.docx", L"no renderable")) +
+                                    L", docxLegacy=" +
+                                    std::to_wstring(rejectedAs(L"legacy.docx", L"legacy")) +
+                                    L", docxEncrypted=" +
+                                    std::to_wstring(rejectedAs(L"encrypted.docx", L"Encrypt")) +
+                                    L", docExtReject=" +
+                                    std::to_wstring(!IsDocumentPath(L"notes.doc") &&
+                                                    IsDocumentPath(L"notes.docx"));
                                 // Corrupt input must be rejected with a clear message.
                                 const std::wstring broken = FindFixture(L"broken.docx");
                                 if (!broken.empty()) {
@@ -905,14 +1136,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         // The GUI subsystem has no console, so also drop the report next to the exe.
         wchar_t exePath[MAX_PATH]{};
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-        std::wstring log(exePath);
-        const size_t slash = log.find_last_of(L"\\/");
-        if (slash != std::wstring::npos) log.resize(slash);
-        log += L"\\selftest.log";
+        std::wstring dir(exePath);
+        const size_t slash = dir.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) dir.resize(slash);
+        const std::wstring log = dir + L"\\selftest.log";
         FILE* f = nullptr;
         if (_wfopen_s(&f, log.c_str(), L"w") == 0 && f) {
             std::fwprintf(f, L"%ls\n", g_fixtureNote.c_str());
             std::fclose(f);
+        }
+        if (g_docxSpanDump.size() > 2) {
+            const std::wstring dumpPath = dir + L"\\docx-spans.json";
+            FILE* d = nullptr;
+            if (_wfopen_s(&d, dumpPath.c_str(), L"w") == 0 && d) {
+                const std::string utf8 = wui::WideToUtf8(g_docxSpanDump);
+                std::fwrite(utf8.data(), 1, utf8.size(), d);
+                std::fclose(d);
+            }
         }
     }
     if (g_outlineObserver) {

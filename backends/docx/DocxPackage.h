@@ -32,6 +32,8 @@ public:
     pugi::xml_node Xml(const std::string& part);
     pugi::xml_node MainDocument() { return Xml(mainPart_); }
     const std::string& MainPart() const { return mainPart_; }
+    // Set when any part exceeded the XML size / node / depth budget.
+    bool XmlTooComplex() const { return xmlTooComplex_; }
 
     // Relationships declared by a source part ("" means the package root).
     const std::vector<Relationship>& Relationships(const std::string& sourcePart);
@@ -59,6 +61,7 @@ private:
     std::map<std::string, std::unique_ptr<pugi::xml_document>> xmlCache_;
     std::map<std::string, std::vector<Relationship>> rels_;
     std::string mainPart_ = "word/document.xml";
+    bool xmlTooComplex_ = false;
 };
 
 } // namespace docx

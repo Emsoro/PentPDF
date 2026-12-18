@@ -27,6 +27,31 @@ int HexDigit(char c) {
     return -1;
 }
 
+// A single OOXML part should be far smaller than these budgets. They stop a
+// hostile package from spending unbounded time in pugixml or in our DOM walks.
+constexpr size_t kMaxXmlBytes = 32ull * 1024 * 1024;
+constexpr size_t kMaxXmlNodes = 500000;
+constexpr size_t kMaxXmlDepth = 256;
+
+bool XmlWithinLimits(pugi::xml_node root) {
+    struct Entry {
+        pugi::xml_node node;
+        size_t depth;
+    };
+    std::vector<Entry> stack;
+    stack.push_back({root, 1});
+    size_t nodes = 0;
+    while (!stack.empty()) {
+        const Entry cur = stack.back();
+        stack.pop_back();
+        if (++nodes > kMaxXmlNodes || cur.depth > kMaxXmlDepth) return false;
+        for (pugi::xml_node child = cur.node.first_child(); child;
+             child = child.next_sibling())
+            stack.push_back({child, cur.depth + 1});
+    }
+    return true;
+}
+
 } // namespace
 
 std::string DocxPackage::Resolve(const std::string& baseDir, const std::string& target) {
@@ -91,6 +116,7 @@ bool DocxPackage::Load(const std::wstring& path, std::wstring& error) {
     xmlCache_.clear();
     rels_.clear();
     mainPart_ = "word/document.xml";
+    xmlTooComplex_ = false;
 
     // Give a precise message for the two common wrong inputs: a legacy OLE2
     // .doc (or an encrypted OOXML container) and a random non-ZIP file.
@@ -138,6 +164,10 @@ pugi::xml_node DocxPackage::Xml(const std::string& part) {
     if (it != xmlCache_.end()) return it->second->first_child();
     const auto bytes = Bytes(part);
     if (!bytes) return pugi::xml_node();
+    if (bytes->size() > kMaxXmlBytes) {
+        xmlTooComplex_ = true;
+        return pugi::xml_node();
+    }
     auto doc = std::make_unique<pugi::xml_document>();
     // parse_default deliberately excludes parse_ecl (external entities), so a
     // malicious DOCTYPE cannot pull in outside files.
@@ -145,6 +175,10 @@ pugi::xml_node DocxPackage::Xml(const std::string& part) {
         bytes->data(), bytes->size(), pugi::parse_default, pugi::encoding_auto);
     if (!result) return pugi::xml_node();
     pugi::xml_node root = doc->first_child();
+    if (!root || !XmlWithinLimits(root)) {
+        xmlTooComplex_ = true;
+        return pugi::xml_node();
+    }
     xmlCache_[part] = std::move(doc);
     return root;
 }

@@ -116,6 +116,21 @@ def make_sample():
     doc.add_paragraph(plain)
     doc.add_paragraph("\u3000\u3000" + plain)
 
+    # Enough repeated Chinese clauses to force several wraps; a comma must
+    # never become the first character of a rendered line.
+    doc.add_paragraph("避头尾测试：" + "中文排版测试，" * 40)
+
+    # A deliberately nonexistent family must resolve through the fallback
+    # chain instead of leaving spans with a family no renderer can find.
+    p = doc.add_paragraph()
+    run = p.add_run("缺失字体回退测试 MissingFontFallback")
+    rpr = run._r.get_or_add_rPr()
+    rfonts = OxmlElement("w:rFonts")
+    rfonts.set(qn("w:ascii"), "NoSuchFont-ZZ")
+    rfonts.set(qn("w:hAnsi"), "NoSuchFont-ZZ")
+    rfonts.set(qn("w:eastAsia"), "NoSuchFont-ZZ")
+    rpr.append(rfonts)
+
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.add_run("居中段落 Center aligned").font.size = Pt(14)
@@ -343,6 +358,51 @@ def add_footnotes(doc):
     return part
 
 
+def make_big():
+    """200-page DOCX used only for open/repage performance checks."""
+    doc = Document()
+    normal = doc.styles["Normal"]
+    normal.font.name = "Calibri"
+    normal.font.size = Pt(10)
+    normal.paragraph_format.space_after = Pt(0)
+    for page in range(200):
+        doc.add_heading(f"第 {page + 1} 页", level=2)
+        for line in range(8):
+            # Short single-line paragraphs keep each explicit-page section to
+            # exactly one rendered page, so the fixture is a predictable 200p.
+            doc.add_paragraph(f"第{page + 1}页 第{line + 1}行 性能测试文本。")
+        if page < 199:
+            doc.add_page_break()
+    path = OUT / "big.docx"
+    doc.save(path)
+    print(path)
+
+
+def make_error_fixtures():
+    """Malformed inputs used by the M3 error-handling selftest."""
+    empty = OUT / "empty.docx"
+    Document().save(empty)
+    print(empty)
+
+    legacy = OUT / "legacy.docx"
+    legacy.write_bytes(bytes.fromhex("d0cf11e0a1b11ae1") + b"\x00" * 64)
+    print(legacy)
+
+    # Flip the encryption bit on the first central-directory entry of a real
+    # DOCX. The archive bytes stay otherwise valid so the reader must reject
+    # it specifically for encryption, not for a broken ZIP structure.
+    encrypted = OUT / "encrypted.docx"
+    data = bytearray((OUT / "sample2.docx").read_bytes())
+    pos = data.find(b"PK\x01\x02")
+    if pos < 0:
+        raise RuntimeError("sample2.docx has no central directory")
+    data[pos + 8] |= 0x01
+    encrypted.write_bytes(data)
+    print(encrypted)
+
+
 if __name__ == "__main__":
     make_sample()
     make_sample2()
+    make_big()
+    make_error_fixtures()

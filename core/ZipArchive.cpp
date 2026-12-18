@@ -141,7 +141,12 @@ bool ReadZip(const std::wstring& path, std::map<std::string, std::string>& files
     size_t p = static_cast<size_t>(central);
     for (uint64_t i = 0; i < count; ++i) {
         if (!InRange(p, 46, length) || Rd32(&bytes[p]) != kCentralSig) break;
+        const uint16_t flags = Rd16(&bytes[p + 8]);
         uint64_t method = Rd16(&bytes[p + 10]);
+        if ((flags & 0x0001) || method == 99) {
+            error = L"Encrypted DOCX/ZIP is not supported";
+            return false;
+        }
         uint64_t comp = Rd32(&bytes[p + 20]);
         uint64_t uncomp = Rd32(&bytes[p + 24]);
         const uint16_t nameLen = Rd16(&bytes[p + 28]);
@@ -195,8 +200,8 @@ bool ReadZip(const std::wstring& path, std::map<std::string, std::string>& files
             if (result != Z_STREAM_END) continue;
             content.resize(static_cast<size_t>(uncomp) - zs.avail_out);
         } else {
-            // Unsupported compression (including the marker for strong encryption).
-            continue;
+            error = L"Unsupported ZIP compression method";
+            return false;
         }
         total += content.size();
         if (total > kMaxUncompressed) {

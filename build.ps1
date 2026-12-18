@@ -311,8 +311,8 @@ foreach ($src in @($FrameworkSources) + @($SvgCpp) + @($SvgC) + @($AppSources) +
 $ResDir = Join-Path $ProjectDir 'app\resources'
 $ResObj = Join-Path $ObjDir 'pent.res'
 $VersionArgs = @(
-    '/dWUI_VERSION_MAJOR=1', '/dWUI_VERSION_MINOR=3',
-    '/dWUI_VERSION_PATCH=4', '/dWUI_VERSION_BUILD=0'
+    '/dWUI_VERSION_MAJOR=1', '/dWUI_VERSION_MINOR=4',
+    '/dWUI_VERSION_PATCH=0', '/dWUI_VERSION_BUILD=0'
 )
 Invoke-Tool 'rc' (@('/nologo', "/fo$ResObj") + $VersionArgs + @(Join-Path $ResDir 'app.rc'))
 

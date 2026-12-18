@@ -1,5 +1,7 @@
 #include "DocxDocument.h"
 
+#include <windows.h>
+
 #include "DocxXml.h"
 #include "ImageDecode.h"
 #include "Widget.h" // TextSystem
@@ -56,6 +58,73 @@ bool IsDocxSpace(wchar_t c) {
 bool IsFullWidthSpace(wchar_t c) {
     return c == 0x3000 || c == 0x00A0 || c == 0x2000 || c == 0x2001 ||
            c == 0x2002 || c == 0x2003 || c == 0x205F;
+}
+
+// Minimal Chinese kinsoku: closing punctuation must not start a line, and
+// opening punctuation must not be stranded at the end of one.
+bool IsNoLineStart(wchar_t c) {
+    return c == L'!' || c == L'%' || c == L')' || c == L',' || c == L'.' ||
+           c == L':' || c == L';' || c == L'?' || c == L']' || c == L'}' ||
+           c == L'）' || c == L'】' || c == L'》' || c == L'」' || c == L'』' ||
+           c == L'！' || c == L'，' || c == L'。' || c == L'、' || c == L'；' ||
+           c == L'：' || c == L'？' || c == L'”' || c == L'’' || c == L'…' ||
+           c == L'‥' || c == L'・';
+}
+
+bool IsNoLineEnd(wchar_t c) {
+    return c == L'(' || c == L'[' || c == L'{' || c == L'（' || c == L'【' ||
+           c == L'《' || c == L'「' || c == L'『' || c == L'“' || c == L'‘';
+}
+
+int CALLBACK EnumFontFamily(const LOGFONTW* font, const TEXTMETRICW*, DWORD, LPARAM param) {
+    if (font && param) reinterpret_cast<std::set<std::wstring>*>(param)->insert(font->lfFaceName);
+    return 1;
+}
+
+const std::set<std::wstring>& InstalledFamilies() {
+    static const std::set<std::wstring> families = [] {
+        std::set<std::wstring> out;
+        HDC dc = GetDC(nullptr);
+        if (!dc) return out;
+        LOGFONTW query{};
+        query.lfCharSet = DEFAULT_CHARSET;
+        EnumFontFamiliesExW(dc, &query, EnumFontFamily,
+                            reinterpret_cast<LPARAM>(&out), 0);
+        ReleaseDC(nullptr, dc);
+        return out;
+    }();
+    return families;
+}
+
+std::wstring FoldFontName(const std::wstring& s) {
+    std::wstring out = s;
+    for (wchar_t& c : out) c = static_cast<wchar_t>(std::towlower(c));
+    return out;
+}
+
+bool HasFamily(const std::set<std::wstring>& installed, const std::wstring& family) {
+    if (family.empty()) return false;
+    const std::wstring folded = FoldFontName(family);
+    for (const auto& item : installed)
+        if (FoldFontName(item) == folded) return true;
+    return false;
+}
+
+const std::wstring& FallbackFamily(const std::wstring& family, bool cjk) {
+    static const std::wstring empty;
+    if (family.empty()) return empty;
+    const auto& installed = InstalledFamilies();
+    if (installed.empty()) return family; // Cannot enumerate; trust DirectWrite.
+    if (HasFamily(installed, family)) return family;
+    static const std::vector<std::wstring> cjkChain = {
+        L"Microsoft YaHei", L"微软雅黑", L"DengXian", L"等线",
+        L"SimSun", L"宋体", L"Noto Sans CJK SC", L"Segoe UI"};
+    static const std::vector<std::wstring> latinChain = {
+        L"Calibri", L"Segoe UI", L"Arial", L"Microsoft YaHei"};
+    const std::vector<std::wstring>& chain = cjk ? cjkChain : latinChain;
+    for (const auto& candidate : chain)
+        if (HasFamily(installed, candidate)) return candidate;
+    return family;
 }
 
 bool PageEmpty(const DocxDocument::FlowPage& page) {
@@ -210,6 +279,10 @@ int DocxDocument::ImageFor(const std::string& relId, std::wstring&) {
 bool DocxDocument::Open(const std::wstring& path, std::wstring& error) {
     Close();
     if (!package_.Load(path, error)) return false;
+    if (package_.XmlTooComplex()) {
+        error = L"DOCX XML is too large or deeply nested";
+        return false;
+    }
     ReadPageSetup();
     FitToViewport(viewportW_, viewportH_);
     style_.Load(package_);
@@ -219,6 +292,10 @@ bool DocxDocument::Open(const std::wstring& path, std::wstring& error) {
                                blocks_, headings_, text_, notes_, endnotes_,
                                furniture_, error))
         return false;
+    if (package_.XmlTooComplex()) {
+        error = L"DOCX XML is too large or deeply nested";
+        return false;
+    }
     ScaleParsedContent();
 
     headingPage_.assign(headings_.size(), 1);
@@ -243,8 +320,9 @@ bool DocxDocument::Open(const std::wstring& path, std::wstring& error) {
 }
 
 const std::wstring& DocxDocument::FamilyFor(const docx::Ch& ch) const {
-    if (IsCjk(ch.ch) && !ch.props.eastAsia.empty()) return ch.props.eastAsia;
-    return ch.props.family;
+    if (IsCjk(ch.ch) && !ch.props.eastAsia.empty())
+        return FallbackFamily(ch.props.eastAsia, true);
+    return FallbackFamily(ch.props.family, IsCjk(ch.ch));
 }
 
 float DocxDocument::CharAdvance(const docx::Ch& ch) const {
@@ -352,6 +430,22 @@ std::vector<DocxDocument::Line> DocxDocument::BreakLines(
             lastSpace > start) {
             end = lastSpace;
             i = lastSpace + 1;
+        }
+        // Chinese kinsoku: hang a forbidden line-start punctuation on this
+        // line, and push a forbidden line-end opening mark to the next one.
+        if (!hardBreak && end < chars.size() && end > start &&
+            IsNoLineStart(chars[end].ch)) {
+            const float advance = CharAdvance(chars[end]);
+            if (width + advance <= limit + std::max(4.0f, advance)) {
+                ++end;
+                ++i;
+                width += advance;
+            }
+        }
+        if (!hardBreak && end > start && IsNoLineEnd(chars[end - 1].ch)) {
+            width -= CharAdvance(chars[end - 1]);
+            --end;
+            i = end;
         }
         // Justification stretches inter-word spaces only, never the leading
         // indentation spaces of a paragraph.
@@ -545,10 +639,16 @@ void DocxDocument::Repaginate() {
             continue;
         }
         if (block.kind == docx::Block::Image) {
-            const auto& bitmap = images_[static_cast<size_t>(block.image)];
-            if (!bitmap || !bitmap->Valid()) continue;
-            const float natW = static_cast<float>(bitmap->width);
-            const float natH = static_cast<float>(bitmap->height);
+            const bool hasBitmap = block.image >= 0 &&
+                static_cast<size_t>(block.image) < images_.size() &&
+                images_[static_cast<size_t>(block.image)] &&
+                images_[static_cast<size_t>(block.image)]->Valid();
+            const float natW = hasBitmap
+                ? static_cast<float>(images_[static_cast<size_t>(block.image)]->width)
+                : 96.0f;
+            const float natH = hasBitmap
+                ? static_cast<float>(images_[static_cast<size_t>(block.image)]->height)
+                : 72.0f;
             float iw = block.imageW > 0 ? block.imageW : natW;
             float ih = block.imageH > 0 ? block.imageH
                                         : (natW > 0 ? natH * (iw / natW) : natH);
@@ -563,10 +663,28 @@ void DocxDocument::Repaginate() {
             const float w = iw * fit;
             const float h = ih * fit;
             if (!PageEmpty(current) && y + h > pageBottom) newPage();
-            PageImage image;
-            image.rect = wui::Rect{left + (colW - w) * 0.5f, y, w, h};
-            image.bitmap = bitmap;
-            current.images.push_back(std::move(image));
+            const wui::Rect imageRect{left + (colW - w) * 0.5f, y, w, h};
+            if (hasBitmap) {
+                PageImage image;
+                image.rect = imageRect;
+                image.bitmap = images_[static_cast<size_t>(block.image)];
+                current.images.push_back(std::move(image));
+            } else {
+                // External or undecodable images still reserve a visible box so
+                // the document remains openable and reflows like Word.
+                PageBox box;
+                box.rect = imageRect;
+                box.fill = 0xFFF2F2F2;
+                current.boxes.push_back(std::move(box));
+                current.rules.push_back(wui::Rect{imageRect.x, imageRect.y,
+                                                  imageRect.w, 1.0f});
+                current.rules.push_back(wui::Rect{imageRect.x, imageRect.Bottom() - 1.0f,
+                                                  imageRect.w, 1.0f});
+                current.rules.push_back(wui::Rect{imageRect.x, imageRect.y,
+                                                  1.0f, imageRect.h});
+                current.rules.push_back(wui::Rect{imageRect.Right() - 1.0f, imageRect.y,
+                                                  1.0f, imageRect.h});
+            }
             y += h + 12.0f;
             fresh = false;
             continue;
@@ -820,6 +938,15 @@ void DocxDocument::Repaginate() {
         if (emptyPara) y += lineH + para.spaceAfter;
         else if (!fresh) y += para.spaceAfter + lineH * kParagraphGap;
         fresh = false;
+    }
+    // A document whose only content is empty paragraphs still has one page in
+    // Word. A zero-size, fully transparent box marks that page as kept without
+    // painting anything.
+    if (PageEmpty(current) && pages_.empty() && !blocks_.empty()) {
+        PageBox marker;
+        marker.rect = wui::Rect{0, 0, 0, 0};
+        marker.fill = 0;
+        current.boxes.push_back(std::move(marker));
     }
     if (!PageEmpty(current)) pages_.push_back(std::move(current));
     if (notesByPage.size() < pages_.size()) notesByPage.resize(pages_.size());

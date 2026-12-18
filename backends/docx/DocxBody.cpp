@@ -144,6 +144,13 @@ void CollectInline(ParseContext& ctx, pugi::xml_node node, const CharProps& inhe
                                            std::wstring(1, static_cast<wchar_t>(cp)), props);
                         } catch (...) {}
                     }
+                } else if (pn == "AlternateContent") {
+                    // Word puts text boxes in mc:AlternateContent inside a run.
+                    // Walk the modern mc:Choice branch so the text becomes part
+                    // of the accessible layer instead of being dropped with
+                    // the drawing XML.
+                    const pugi::xml_node choice = Child(part, "Choice");
+                    CollectInline(ctx, choice ? choice : part, props, segs, depth + 1);
                 } else if (pn == "footnoteReference" || pn == "endnoteReference") {
                     CharProps sup = props;
                     sup.size *= 0.72f;
@@ -159,11 +166,12 @@ void CollectInline(ParseContext& ctx, pugi::xml_node node, const CharProps& inhe
                     const pugi::xml_node blip = FindDescendant(part, "blip");
                     if (!blip) continue;
                     const std::string embed = Attr(blip, "embed", Attr(blip, "link"));
-                    const int index = ctx.images(embed);
-                    if (index < 0) continue;
+                    const int index = embed.empty() ? -1 : ctx.images(embed);
                     const pugi::xml_node extent = FindDescendant(part, "extent");
                     Segment image;
                     image.kind = Segment::Image;
+                    // -1 means an external or missing image. The layout pass
+                    // reserves a placeholder box instead of dropping the run.
                     image.image = index;
                     if (extent) {
                         image.w = static_cast<float>(AttrInt(extent, "cx", 0)) * kEmuToDip;
@@ -178,6 +186,28 @@ void CollectInline(ParseContext& ctx, pugi::xml_node node, const CharProps& inhe
             props.color = 0xFF0563C1;
             props.underline = true;
             CollectInline(ctx, child, props, segs, depth + 1);
+        } else if (name == "AlternateContent") {
+            // Word text boxes live inside mc:Choice/wps:wsp/wps:txbx. Prefer
+            // the modern branch so the same text is not counted twice from
+            // mc:Fallback.
+            const pugi::xml_node choice = Child(child, "Choice");
+            CollectInline(ctx, choice ? choice : child, inherited, segs, depth + 1);
+        } else if (name == "drawing" || name == "anchor" || name == "inline" ||
+                   name == "graphic" || name == "graphicData" ||
+                   name == "wsp" || name == "txbx") {
+            // DrawingML wraps the shape several levels deep. Recurse through
+            // the structural containers; visible text is emitted only when a
+            // w:txbxContent/w:p is reached.
+            CollectInline(ctx, child, inherited, segs, depth + 1);
+        } else if (name == "txbxContent") {
+            bool first = true;
+            for (pugi::xml_node boxP = child.first_child(); boxP;
+                 boxP = boxP.next_sibling()) {
+                if (XmlLocal(boxP.name()) != "p") continue;
+                if (!first) AppendText(ctx, textSegment(), L"\n", inherited);
+                CollectInline(ctx, boxP, inherited, segs, depth + 1);
+                first = false;
+            }
         } else if (name == "sdt") {
             const pugi::xml_node content = Child(child, "sdtContent");
             CollectInline(ctx, content ? content : child, inherited, segs, depth + 1);
