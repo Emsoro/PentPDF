@@ -1,12 +1,8 @@
 #include "EpubDocument.h"
 
+#include "ImageDecode.h"
 #include "Widget.h" // TextSystem
-
-#include <zlib.h>
-
-#include <windows.h>
-#include <wincodec.h>
-#include <wrl/client.h>
+#include "ZipArchive.h"
 
 #include <algorithm>
 #include <cctype>
@@ -19,10 +15,6 @@
 namespace pent {
 namespace {
 
-constexpr uint32_t kLocalSig = 0x04034b50;
-constexpr uint32_t kCentralSig = 0x02014b50;
-constexpr uint32_t kEndSig = 0x06054b50;
-
 // Fallback viewport, in DIP, used until the view reports its real size. A
 // reflowable page is exactly one screen; nothing below assumes a paper size.
 constexpr float kDefaultViewportW = 680.0f;
@@ -33,118 +25,6 @@ constexpr float kCssBodySize = 14.0f;
 constexpr float kBodyFontDip = 16.5f;
 constexpr float kLineSpacing = 1.6f;
 constexpr float kParagraphGap = 0.45f; // multiples of one line height
-constexpr size_t kMaxUncompressed = 64u * 1024u * 1024u;
-
-uint16_t Rd16(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0] | (p[1] << 8));
-}
-uint32_t Rd32(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
-}
-
-bool ReadAllBytes(const std::wstring& path, std::vector<uint8_t>& out) {
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
-    char buf[8192];
-    size_t n = 0;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
-        out.insert(out.end(), buf, buf + n);
-    fclose(f);
-    return true;
-}
-
-// Minimal ZIP reader. Only stored and deflated entries are needed for EPUB;
-// raw inflate is provided by the statically linked zlib.
-bool ReadZip(const std::wstring& path, std::map<std::string, std::string>& files,
-             std::wstring& error) {
-    std::vector<uint8_t> bytes;
-    if (!ReadAllBytes(path, bytes)) {
-        error = L"Cannot read EPUB file";
-        return false;
-    }
-    size_t eocd = std::string::npos;
-    const size_t lower = bytes.size() > 66000 ? bytes.size() - 66000 : 0;
-    for (size_t pos = bytes.size() >= 22 ? bytes.size() - 22 : 0;; --pos) {
-        if (pos + 22 <= bytes.size() && Rd32(&bytes[pos]) == kEndSig) {
-            eocd = pos;
-            break;
-        }
-        if (pos <= lower) break;
-    }
-    if (eocd == std::string::npos) {
-        error = L"Not a ZIP/EPUB archive (no end-of-central-directory)";
-        return false;
-    }
-    const uint16_t count = Rd16(&bytes[eocd + 10]);
-    size_t p = Rd32(&bytes[eocd + 16]);
-    size_t total = 0;
-    for (uint16_t i = 0; i < count; ++i) {
-        if (p + 46 > bytes.size() || Rd32(&bytes[p]) != kCentralSig) break;
-        const uint16_t method = Rd16(&bytes[p + 10]);
-        const uint32_t comp = Rd32(&bytes[p + 20]);
-        const uint32_t uncomp = Rd32(&bytes[p + 24]);
-        const uint16_t nameLen = Rd16(&bytes[p + 28]);
-        const uint16_t extraLen = Rd16(&bytes[p + 30]);
-        const uint16_t commentLen = Rd16(&bytes[p + 32]);
-        const uint32_t local = Rd32(&bytes[p + 42]);
-        if (p + 46 + nameLen + extraLen + commentLen > bytes.size()) break;
-        const std::string name(reinterpret_cast<const char*>(&bytes[p + 46]), nameLen);
-        p += 46 + nameLen + extraLen + commentLen;
-
-        // Every offset comes from the file, so check it with size_t math: a
-        // wrapped 32-bit `local + 30` would pass a plain upper-bound test and
-        // then read far outside the buffer.
-        if (local > bytes.size() || bytes.size() - local < 30 ||
-            Rd32(&bytes[local]) != kLocalSig) continue;
-        const uint16_t lName = Rd16(&bytes[local + 26]);
-        const uint16_t lExtra = Rd16(&bytes[local + 28]);
-        if (lName > bytes.size() - local - 30) continue;
-        const size_t data = local + 30 + lName + lExtra;
-        if (data > bytes.size() || comp > bytes.size() - data) continue;
-
-        // Bound each allocation by the remaining total budget instead of an
-        // arbitrary per-entry cap: real books often embed a font larger than
-        // 16 MB while still staying far below the overall limit.
-        const size_t remaining = total < kMaxUncompressed ? kMaxUncompressed - total : 0;
-        std::string content;
-        if (method == 0) {
-            if (comp > remaining) {
-                error = L"EPUB expands beyond the size limit";
-                return false;
-            }
-            content.assign(reinterpret_cast<const char*>(&bytes[data]), comp);
-        } else if (method == 8) {
-            if (uncomp > remaining) {
-                error = L"EPUB expands beyond the size limit";
-                return false;
-            }
-            content.resize(uncomp);
-            z_stream zs{};
-            if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
-                error = L"zlib initialisation failed";
-                return false;
-            }
-            zs.next_in = reinterpret_cast<Bytef*>(&bytes[data]);
-            zs.avail_in = comp;
-            zs.next_out = reinterpret_cast<Bytef*>(content.data());
-            zs.avail_out = uncomp;
-            const int result = inflate(&zs, Z_FINISH);
-            inflateEnd(&zs);
-            if (result != Z_STREAM_END) continue;
-            content.resize(uncomp - zs.avail_out);
-        } else {
-            continue;
-        }
-        total += content.size();
-        if (total > kMaxUncompressed) {
-            error = L"EPUB expands beyond the size limit";
-            return false;
-        }
-        files[name] = std::move(content);
-    }
-    return !files.empty();
-}
 
 std::string Trim(const std::string& s) {
     size_t a = 0, b = s.size();
@@ -903,57 +783,6 @@ float ParseLength(const std::string& value) {
 
 // Decodes PNG/JPEG/GIF/BMP bytes kept inside the EPUB. WIC is already linked for
 // the UI; CreateStream + InitializeFromMemory avoids spilling images to disk.
-std::shared_ptr<const wui::Bitmap> DecodeImage(const std::string& bytes) {
-    if (bytes.size() < 12) return nullptr;
-    // An EPUB is opened before the renderer exists, so the host's COM setup has
-    // not run yet. COM is process-wide and refcounted: initialise it here too
-    // (same apartment) and never uninitialise, matching the renderer.
-    static const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    (void)comResult;
-    static Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
-    if (!factory) {
-        Microsoft::WRL::ComPtr<IWICImagingFactory> created;
-        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                    IID_PPV_ARGS(created.GetAddressOf()))))
-            return nullptr;
-        factory = created;
-    }
-    Microsoft::WRL::ComPtr<IWICStream> stream;
-    if (FAILED(factory->CreateStream(stream.GetAddressOf()))) return nullptr;
-    if (FAILED(stream->InitializeFromMemory(
-            reinterpret_cast<BYTE*>(const_cast<char*>(bytes.data())),
-            static_cast<DWORD>(bytes.size()))))
-        return nullptr;
-    Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr,
-                                                WICDecodeMetadataCacheOnDemand,
-                                                decoder.GetAddressOf())))
-        return nullptr;
-    Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
-    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return nullptr;
-    Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
-    if (FAILED(factory->CreateFormatConverter(converter.GetAddressOf()))) return nullptr;
-    // 32bppBGRA is the one format everything converts to, and its byte order is
-    // exactly the painter's 0xAARRGGBB word.
-    if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA,
-                                     WICBitmapDitherTypeNone, nullptr, 0.0,
-                                     WICBitmapPaletteTypeCustom)))
-        return nullptr;
-    UINT w = 0;
-    UINT h = 0;
-    if (FAILED(converter->GetSize(&w, &h)) || w == 0 || h == 0) return nullptr;
-    if (w > 8192 || h > 8192) return nullptr; // corrupt header / decompression bomb
-    auto bitmap = std::make_shared<wui::Bitmap>();
-    bitmap->width = static_cast<int>(w);
-    bitmap->height = static_cast<int>(h);
-    bitmap->pixels.resize(static_cast<size_t>(w) * h);
-    const UINT stride = w * 4;
-    if (FAILED(converter->CopyPixels(nullptr, stride, stride * h,
-                                     reinterpret_cast<BYTE*>(bitmap->pixels.data()))))
-        return nullptr;
-    return bitmap;
-}
-
 bool IsBlockTag(const std::string& name) {
     return name == "p" || name == "h1" || name == "h2" || name == "h3" ||
            name == "h4" || name == "h5" || name == "h6" || name == "li" ||

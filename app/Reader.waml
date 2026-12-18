@@ -427,7 +427,7 @@
                      Foreground="TextPrimary"/>
           <TextBlock Text="{Binding AboutVersionText}" FontSize="12"
                      Foreground="TextSecondary"/>
-          <TextBlock Text="基于 Werfs（WAML + C++20 + MVVM）与 PDFium 静态库的单文件 PDF / EPUB 阅读器。"
+          <TextBlock Text="基于 Werfs（WAML + C++20 + MVVM）与 PDFium 静态库的单文件 PDF / EPUB / DOCX 阅读器。"
                      FontSize="12" Foreground="TextSecondary" TextWrapping="Wrap"/>
           <Button Content="官网 www.emsoro.cn" Height="24" Padding="0" FontSize="12"
                   Background="#00000000" Foreground="Accent" BorderThickness="0"

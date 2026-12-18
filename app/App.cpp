@@ -99,7 +99,7 @@ bool IsDocumentPath(const std::wstring& path) {
         const size_t n = wcslen(suffix);
         return path.size() >= n && _wcsicmp(path.c_str() + path.size() - n, suffix) == 0;
     };
-    return endsWith(L".pdf") || endsWith(L".epub");
+    return endsWith(L".pdf") || endsWith(L".epub") || endsWith(L".docx");
 }
 
 // One document per frame keeps a large drop from monopolising the UI thread.
@@ -420,6 +420,98 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             }
                         } else {
                             g_fixtureNote += L", epub failed: " + epubError;
+                        }
+                    }
+
+                    // DOCX backend: use an isolated VM so the tab indices used by
+                    // the view checks below stay exactly as before.
+                    const std::wstring docx = FindFixture(L"sample.docx");
+                    if (!docx.empty()) {
+                        std::wstring docxError;
+                        pent::ReaderVm docxVm;
+                        if (docxVm.LoadPath(docx, docxError)) {
+                            auto docxBook = pent::AsBook(docxVm.Book.Get());
+                            if (docxBook && docxBook->doc) {
+                                const auto docxPage = docxBook->doc->RenderPage(1, 1.0f, 1.0f);
+                                const std::wstring docxText = docxBook->doc->TextForRange(1, 0, 8);
+                                const auto docxHits = docxBook->doc->SearchAll(L"DOCX");
+                                size_t allImages = 0, allRules = 0, styledSpans = 0;
+                                for (int p = 1; p <= docxBook->doc->PageCount(); ++p) {
+                                    auto page = docxBook->doc->RenderPage(p, 1.0f, 1.0f);
+                                    if (!page) continue;
+                                    allImages += page->images.size();
+                                    allRules += page->rules.size();
+                                    for (const auto& span : page->spans)
+                                        if (span.italic || span.underline || span.strike ||
+                                            span.background || !span.family.empty())
+                                            ++styledSpans;
+                                }
+                                g_fixtureNote += L", docx='" + docxBook->doc->Format() +
+                                                 L"' pages=" + std::to_wstring(docxBook->doc->PageCount()) +
+                                                 L", spans=" + std::to_wstring(docxPage ? docxPage->spans.size() : 0) +
+                                                 L", flow=" + std::to_wstring(docxPage && docxPage->flow) +
+                                                 L", text='" + docxText + L"'" +
+                                                 L", docxToc=" + std::to_wstring(docxVm.Outline.Get() != nullptr) +
+                                                 L", docxSearch=" + std::to_wstring(!docxHits.empty()) +
+                                                 L", docxImages=" + std::to_wstring(allImages) +
+                                                 L", docxRules=" + std::to_wstring(allRules) +
+                                                 L", docxStyled=" + std::to_wstring(styledSpans);
+                                auto docxOutline = std::dynamic_pointer_cast<
+                                    wui::ObservableList<pent::OutlineNode>>(docxVm.Outline.Get());
+                                g_fixtureNote += L", docxOutline=" +
+                                                 std::to_wstring(docxOutline ? docxOutline->Count() : 0);
+                                if (docxOutline) {
+                                    for (size_t i = 0; i < docxOutline->Count(); ++i) {
+                                        auto node = docxOutline->At(i);
+                                        if (node) g_fixtureNote += L" [target=" +
+                                            std::to_wstring(node->target) + L"]";
+                                    }
+                                }
+                                // A second, richer fixture (headers, fields, long table)
+                                // must also open without a parser error.
+                                const std::wstring docx2 = FindFixture(L"sample2.docx");
+                                if (!docx2.empty()) {
+                                    pent::ReaderVm docxVm2;
+                                    std::wstring error2;
+                                    const bool opened2 = docxVm2.LoadPath(docx2, error2);
+                                    auto book2 = pent::AsBook(docxVm2.Book.Get());
+                                    g_fixtureNote += L", docx2=" + std::to_wstring(opened2) +
+                                                     L"/" + std::to_wstring(book2 && book2->doc
+                                                         ? book2->doc->PageCount() : 0);
+                                }
+                                // Corrupt input must be rejected with a clear message.
+                                const std::wstring broken = FindFixture(L"broken.docx");
+                                if (!broken.empty()) {
+                                    pent::ReaderVm brokenVm;
+                                    std::wstring brokenError;
+                                    const bool rejected = !brokenVm.LoadPath(broken, brokenError) &&
+                                                          !brokenError.empty();
+                                    g_fixtureNote += L", docxBroken=" + std::to_wstring(rejected);
+                                }
+
+                                // Selection -> highlight -> save -> reload sidecar.
+                                wchar_t docxTmp[MAX_PATH]{};
+                                GetTempPathW(MAX_PATH, docxTmp);
+                                const std::wstring docxSidecar =
+                                    std::wstring(docxTmp) + L"pentpdf_docx_selftest.json";
+                                DeleteFileW(docxSidecar.c_str());
+                                docxBook->annotations->SetSidecar(docxSidecar);
+                                docxBook->selection.page = 1;
+                                docxBook->selection.start = 0;
+                                docxBook->selection.end = 8;
+                                docxBook->selection.quads = docxBook->doc->QuadsForRange(1, 0, 8);
+                                docxBook->selection.text = docxBook->doc->TextForRange(1, 0, 8);
+                                docxVm.HighlightSelection();
+                                auto probe = std::make_shared<pent::AnnotationStore>();
+                                probe->SetSidecar(docxSidecar);
+                                probe->Load();
+                                const bool docxAnnot = probe->Count() == 1 &&
+                                    !docxVm.IsDirty.Get() && !docxBook->annotations->IsDirty();
+                                g_fixtureNote += L", docxAnnot=" + std::to_wstring(docxAnnot);
+                                DeleteFileW(docxSidecar.c_str());
+                            }
+                        } else {
+                            g_fixtureNote += L", docx failed: " + docxError;
                         }
                     }
 

@@ -1,5 +1,6 @@
 #include "ReaderVm.h"
 
+#include "DocxDocument.h"
 #include "EpubDocument.h"
 #include "PdfDocument.h"
 #include "TextInput.h"
@@ -549,6 +550,10 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
         auto epub = std::make_shared<EpubDocument>();
         if (!epub->Open(path, error)) return false;
         doc = epub;
+    } else if (lower.size() > 5 && lower.substr(lower.size() - 5) == L".docx") {
+        auto docx = std::make_shared<DocxDocument>();
+        if (!docx->Open(path, error)) return false;
+        doc = docx;
     } else {
         auto pdf = std::make_shared<PdfDocument>();
         if (!pdf->Open(path, error)) return false;
@@ -755,9 +760,10 @@ void ReaderVm::OpenDocument() {
     wui::FileDialogRequest request;
     request.title = L"Open a document";
     request.defaultExtension = L"pdf";
-    request.filters = {{L"PDF / EPUB files", L"*.pdf;*.epub"},
+    request.filters = {{L"PDF / EPUB / Word files", L"*.pdf;*.epub;*.docx"},
                        {L"PDF files", L"*.pdf"},
                        {L"EPUB files", L"*.epub"},
+                       {L"Word documents", L"*.docx"},
                        {L"All files", L"*.*"}};
     const auto result = dialogs_->ShowOpen(request);
     if (!result.accepted || result.paths.empty()) return;

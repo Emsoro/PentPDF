@@ -518,12 +518,31 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                 // measurement would push the last word onto a second line inside
                 // the box -- visibly overlapping the next line.
                 const float x = dest.x + span.rect.x * scale;
+                const float y = dest.y + span.rect.y * scale;
                 const float width = std::max(span.rect.w * scale + 1.0f, dest.Right() - x);
-                ctx.DrawText(span.text,
-                             wui::Rect{x, dest.y + span.rect.y * scale,
-                                       width, span.rect.h * scale},
+                const float height = span.rect.h * scale;
+                // DOCX highlight / character shading sits behind the glyphs.
+                // EPUB spans leave background == 0, so nothing changes for them.
+                if ((span.background >> 24) != 0)
+                    ctx.FillRect(wui::Rect{x, y, span.rect.w * scale, height},
+                                 ArgbToColor(span.background));
+                ctx.DrawText(span.text, wui::Rect{x, y, width, height},
                              ArgbToColor(span.color), span.fontSize * scale, span.weight,
-                             wui::TextAlign::Left);
+                             wui::TextAlign::Left, span.family);
+                // Underline / strike-through are drawn as rules in the span's
+                // own colour (annotations add their coloured marks on top).
+                const wui::Color lineColor = ArgbToColor(span.color);
+                if (span.underline)
+                    ctx.DrawLine(wui::Point{x, y + height - std::max(1.0f, 1.0f * scale)},
+                                 wui::Point{x + span.rect.w * scale,
+                                            y + height - std::max(1.0f, 1.0f * scale)},
+                                 lineColor, std::max(1.0f, 1.0f * scale));
+                if (span.strike) {
+                    const float mid = y + height * 0.55f;
+                    ctx.DrawLine(wui::Point{x, mid},
+                                 wui::Point{x + span.rect.w * scale, mid},
+                                 lineColor, std::max(1.0f, 1.0f * scale));
+                }
             }
         } else if (page && page->bitmap.Valid()) {
             ctx.DrawBitmap(&page->bitmap, dest);

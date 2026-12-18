@@ -1,4 +1,4 @@
-// The single document view used by PDF / EPUB / MOBI. Owns zoom, scroll,
+// The single document view used by PDF / EPUB / DOCX / MOBI. Owns zoom, scroll,
 // selection and annotation painting; backends only supply Page data.
 #pragma once
 

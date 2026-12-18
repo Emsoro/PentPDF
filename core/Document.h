@@ -26,6 +26,14 @@ struct TextSpan {
     uint32_t color = 0xFF23273D; // AARRGGBB
     bool paint = false;
     int box = -1; // EPUB: index of the note/sidebar frame this span sits in
+    // DOCX character formatting. All fields have neutral defaults, so PDF
+    // (text-layer only) and EPUB spans need no changes and keep rendering as
+    // before. Empty family means "use the reader's default font".
+    std::wstring family;
+    bool italic = false;
+    bool underline = false;
+    bool strike = false;
+    uint32_t background = 0; // AARRGGBB highlight / shading, 0 = none
 };
 
 // A picture that sits in a reflowable text flow. The bitmap is decoded once and
@@ -129,7 +137,7 @@ public:
     virtual bool Open(const std::wstring& path, std::wstring& error) = 0;
     virtual void Close() = 0;
     virtual const std::wstring& Path() const = 0;
-    virtual std::wstring Format() const = 0; // "pdf" | "epub"
+    virtual std::wstring Format() const = 0; // "pdf" | "epub" | "docx"
     // True when "pages" are slices of a text flow laid out against the viewport
     // (EPUB/MOBI) rather than fixed-size pages from the file (PDF). For a
     // reflowable document the view's zoom is a type size, not a page scale.

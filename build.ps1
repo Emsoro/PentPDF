@@ -219,6 +219,8 @@ $Includes = @(
     (Join-Path $ProjectDir 'widgets'),
     (Join-Path $ProjectDir 'backends\pdf'),
     (Join-Path $ProjectDir 'backends\epub'),
+    (Join-Path $ProjectDir 'backends\docx'),
+    (Join-Path $ProjectDir 'third_party\pugixml'),
     $VcpkgInclude
 ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path -LiteralPath $_) } |
    ForEach-Object { "/I$_" }
@@ -267,7 +269,7 @@ $SvgCpp = Get-ChildItem -LiteralPath (Join-Path $Luna 'source') -Filter '*.cpp' 
 $SvgC = Get-ChildItem -LiteralPath (Join-Path $Luna 'plutovg\source') -Filter '*.c' -File | ForEach-Object { $_.FullName }
 
 $AppSources = @()
-foreach ($dir in @('app', 'core', 'widgets', 'backends\pdf', 'backends\epub')) {
+foreach ($dir in @('app', 'core', 'widgets', 'backends\pdf', 'backends\epub', 'backends\docx')) {
     $full = Join-Path $ProjectDir $dir
     if (Test-Path -LiteralPath $full) {
         $AppSources += Get-ChildItem -LiteralPath $full -Filter '*.cpp' -File | ForEach-Object { $_.FullName }
@@ -286,9 +288,14 @@ function Get-ObjectPath {
     return Join-Path $ObjDir "$name.obj"
 }
 
+# pugixml is compiled into the exe (MIT, no DLL). It is a single source file and
+# is not picked up by the directory scan above because third_party is not an app
+# source directory.
+$PugixmlSource = Join-Path $ProjectDir 'third_party\pugixml\pugixml.cpp'
+
 Write-Host "PentPdf $Target | MSVC /MT | output $OutDir" -ForegroundColor Cyan
 $Objects = @()
-foreach ($src in @($FrameworkSources) + @($SvgCpp) + @($SvgC) + @($AppSources)) {
+foreach ($src in @($FrameworkSources) + @($SvgCpp) + @($SvgC) + @($AppSources) + @($PugixmlSource)) {
     $obj = Get-ObjectPath -Source $src
     $Objects += $obj
     if ($Ccache) {
