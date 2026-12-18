@@ -436,15 +436,36 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                 const std::wstring docxText = docxBook->doc->TextForRange(1, 0, 8);
                                 const auto docxHits = docxBook->doc->SearchAll(L"DOCX");
                                 size_t allImages = 0, allRules = 0, styledSpans = 0;
+                                float bodyMinX = 1.0e9f, indentedX = -1.0f;
+                                float spacedW = -1.0f, plainW = -1.0f;
+                                float tightTitleY = -1.0f, tightBodyY = -1.0f;
+                                float blankTitleY = -1.0f, blankBodyY = -1.0f;
                                 for (int p = 1; p <= docxBook->doc->PageCount(); ++p) {
                                     auto page = docxBook->doc->RenderPage(p, 1.0f, 1.0f);
                                     if (!page) continue;
                                     allImages += page->images.size();
                                     allRules += page->rules.size();
-                                    for (const auto& span : page->spans)
+                                    for (const auto& span : page->spans) {
+                                        if (span.index >= 0)
+                                            bodyMinX = std::min(bodyMinX, span.rect.x);
+                                        if (span.text.find(L"首行缩进段落") != std::wstring::npos)
+                                            indentedX = span.rect.x;
+                                        if (span.text.rfind(L"\u3000\u3000全角空格对照", 0) == 0)
+                                            spacedW = span.rect.w;
+                                        else if (span.text.rfind(L"全角空格对照", 0) == 0)
+                                            plainW = span.rect.w;
+                                        if (span.text.rfind(L"空行对照标题", 0) == 0)
+                                            tightTitleY = span.rect.y;
+                                        else if (span.text.rfind(L"空行对照正文A", 0) == 0)
+                                            tightBodyY = span.rect.y;
+                                        else if (span.text.rfind(L"我的植物朋友", 0) == 0)
+                                            blankTitleY = span.rect.y;
+                                        else if (span.text.rfind(L"空行对照正文B", 0) == 0)
+                                            blankBodyY = span.rect.y;
                                         if (span.italic || span.underline || span.strike ||
                                             span.background || !span.family.empty())
                                             ++styledSpans;
+                                    }
                                 }
                                 g_fixtureNote += L", docx='" + docxBook->doc->Format() +
                                                  L"' pages=" + std::to_wstring(docxBook->doc->PageCount()) +
@@ -455,7 +476,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                                  L", docxSearch=" + std::to_wstring(!docxHits.empty()) +
                                                  L", docxImages=" + std::to_wstring(allImages) +
                                                  L", docxRules=" + std::to_wstring(allRules) +
-                                                 L", docxStyled=" + std::to_wstring(styledSpans);
+                                                 L", docxStyled=" + std::to_wstring(styledSpans) +
+                                                 L", docxFirstLine=" +
+                                                 std::to_wstring(indentedX > bodyMinX + 4.0f) +
+                                                 L", docxLeadingSpaces=" +
+                                                 std::to_wstring(spacedW > plainW + 8.0f) +
+                                                 L", docxEmptyLine=" +
+                                                 std::to_wstring((blankBodyY - blankTitleY) >
+                                                                 (tightBodyY - tightTitleY) + 8.0f);
                                 auto docxOutline = std::dynamic_pointer_cast<
                                     wui::ObservableList<pent::OutlineNode>>(docxVm.Outline.Get());
                                 g_fixtureNote += L", docxOutline=" +
@@ -478,6 +506,62 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     g_fixtureNote += L", docx2=" + std::to_wstring(opened2) +
                                                      L"/" + std::to_wstring(book2 && book2->doc
                                                          ? book2->doc->PageCount() : 0);
+                                    float paperW = 0, paperH = 0;
+                                    if (book2 && book2->doc) {
+                                        const auto paper = book2->doc->PageSize(1, 1.0f);
+                                        paperW = paper.w;
+                                        paperH = paper.h;
+                                    }
+                                    const bool paperOk = paperH > 0 &&
+                                                         paperW / paperH < 0.62f;
+                                    // M2: header/footer fields, footnote text,
+                                    // table borders/shading and Chinese numbering.
+                                    bool hasHeader = false, hasFooter = false;
+                                    bool hasFootnote = false, hasTable = false;
+                                    bool hasNumbering = false, hasTabs = false;
+                                    int pageOneFields = 0, pageTwoFields = 0;
+                                    if (book2 && book2->doc) {
+                                        for (int p = 1; p <= book2->doc->PageCount(); ++p) {
+                                            auto pg = book2->doc->RenderPage(p, 1.0f, 1.0f);
+                                            if (!pg) continue;
+                                            for (const auto& sp : pg->spans) {
+                                                // Chinese list markers live in body text;
+                                                // check them before the furniture-only filter.
+                                                if (sp.text.find(L"第") != std::wstring::npos ||
+                                                    sp.text.find(L"一") != std::wstring::npos)
+                                                    hasNumbering = true;
+                                                // A custom 2.5in tab stop pushes the
+                                                // following run well past the label.
+                                                if (sp.text.find(L"Value") != std::wstring::npos &&
+                                                    sp.rect.x > 150.0f)
+                                                    hasTabs = true;
+                                                if (sp.index >= 0) continue; // furniture only
+                                                if (p == 1) {
+                                                    if (sp.text == L"1") ++pageOneFields;
+                                                    if (sp.text == L"2") ++pageTwoFields;
+                                                }
+                                                if (sp.text.find(L"header") != std::wstring::npos)
+                                                    hasHeader = true;
+                                                if (sp.text == L"Page " || sp.text == L" / ")
+                                                    hasFooter = true;
+                                                if (sp.text.find(L"footnote") != std::wstring::npos)
+                                                    hasFootnote = true;
+                                            }
+                                            if (!pg->rules.empty() || !pg->boxes.empty())
+                                                hasTable = true;
+                                        }
+                                    }
+                                    g_fixtureNote += L", docxHeader=" + std::to_wstring(hasHeader) +
+                                                     L", docxFooter=" + std::to_wstring(hasFooter) +
+                                                     L", docxFootnote=" + std::to_wstring(hasFootnote) +
+                                                     L", docxTable=" + std::to_wstring(hasTable) +
+                                                     L", docxNumbering=" + std::to_wstring(hasNumbering) +
+                                                     L", docxTabs=" + std::to_wstring(hasTabs) +
+                                                     L", docxFields=" +
+                                                     std::to_wstring(pageOneFields == 2 &&
+                                                                     pageTwoFields == 1) +
+                                                     L", docxPageRatio=" +
+                                                     std::to_wstring(paperOk);
                                 }
                                 // Corrupt input must be rejected with a clear message.
                                 const std::wstring broken = FindFixture(L"broken.docx");

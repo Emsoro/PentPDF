@@ -87,6 +87,7 @@ private:
         float size = 14.0f;
         int weight = 0;
         uint32_t color = 0xFF23273D;
+        bool italic = false;
     };
     struct Block {
         std::vector<Run> runs;
@@ -131,7 +132,7 @@ private:
     void Repaginate();
     void PaginateChapter(int index);
     void RefreshOutlineTargets();
-    float CharAdvance(wchar_t ch, float fontSize, int weight) const;
+    float CharAdvance(wchar_t ch, float fontSize, int weight, bool italic = false) const;
 
     std::wstring path_;
     std::vector<std::string> chapterPaths_;

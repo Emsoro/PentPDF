@@ -25,8 +25,18 @@ struct CharProps {
     bool strike = false;
     bool hidden = false;
     int vertAlign = 0;       // 1 = superscript, -1 = subscript
+    int caps = 0;            // 1 = allCaps, -1 = smallCaps, 0 = normal
+    bool dstrike = false;    // double strikethrough
+    int field = 0;           // 1 = PAGE, 2 = NUMPAGES (header/footer fields)
     uint32_t color = 0xFF23273D;
     uint32_t background = 0; // highlight / character shading, 0 = none
+};
+
+// A custom tab stop. `pos` is DIPs from the paragraph's left text edge.
+struct TabStop {
+    float pos = 0;
+    int align = 0;   // 0 left, 1 center, 2 right, 3 decimal
+    int leader = 0;  // 0 none, 1 dot, 2 hyphen, 3 underscore
 };
 
 // Resolved paragraph formatting. Distances are DIPs relative to the text column.
@@ -47,7 +57,10 @@ struct ParaProps {
     int level = 0;
     uint32_t shading = 0;
     uint32_t border = 0;     // paragraph bottom border
+    uint32_t borderTop = 0;  // paragraph top border (M2)
     float borderWidth = 0;
+    bool widowControl = true;
+    std::vector<TabStop> tabs;  // custom tab stops (M2)
 };
 
 // One styled glyph. `index` is the offset into the document's flat text, which
@@ -56,6 +69,7 @@ struct Ch {
     wchar_t ch = 0;
     CharProps props;
     size_t index = 0;
+    int noteRef = 0;  // >0 footnote id referenced here (M2); 0 = plain text
 };
 
 struct Run {
@@ -65,8 +79,9 @@ struct Run {
 inline bool SameStyle(const CharProps& a, const CharProps& b) {
     return a.size == b.size && a.weight == b.weight &&
            a.italic == b.italic && a.underline == b.underline &&
-           a.strike == b.strike && a.vertAlign == b.vertAlign &&
-           a.hidden == b.hidden &&
+           a.strike == b.strike && a.dstrike == b.dstrike &&
+           a.caps == b.caps && a.field == b.field &&
+           a.vertAlign == b.vertAlign && a.hidden == b.hidden &&
            a.color == b.color && a.background == b.background &&
            a.family == b.family && a.eastAsia == b.eastAsia;
 }
@@ -76,6 +91,7 @@ struct Cell {
     int col = 0;
     int colSpan = 1;
     int rowSpan = 1;
+    int vAlign = 0;  // 0 top, 1 center, 2 bottom
     float width = 0;
     uint32_t fill = 0;
     uint32_t borders[4] = {0, 0, 0, 0}; // top, left, bottom, right
@@ -102,6 +118,26 @@ struct Table {
 
 // A block is either a paragraph of styled glyphs, an image, a table, or a
 // forced page break. Indices into `chapters_[0].text` are recorded in each Ch.
+// A footnote / endnote body: styled glyphs plus the marker text shown inline.
+struct NoteDef {
+    int id = 0;
+    std::vector<Ch> chars;    // note paragraphs flattened with '\n'
+    std::wstring marker;      // inline superscript label, e.g. L"1"
+};
+
+// Page furniture parsed from header*/footer* parts. Fields marked with
+// CharProps.field (1=PAGE, 2=NUMPAGES) are substituted at render time.
+struct PageFurniture {
+    std::vector<Ch> header;
+    std::vector<Ch> footer;
+    bool titlePg = false;        // first page uses header/footerFirst
+    bool evenAndOdd = false;     // even pages use footerEven/headerEven
+    std::vector<Ch> headerFirst;
+    std::vector<Ch> footerFirst;
+    std::vector<Ch> headerEven;
+    std::vector<Ch> footerEven;
+};
+
 struct Block {
     enum Kind { Paragraph, Image, TableBlock, PageBreak } kind = Paragraph;
     std::vector<Ch> chars;

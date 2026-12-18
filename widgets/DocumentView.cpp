@@ -528,7 +528,7 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                                  ArgbToColor(span.background));
                 ctx.DrawText(span.text, wui::Rect{x, y, width, height},
                              ArgbToColor(span.color), span.fontSize * scale, span.weight,
-                             wui::TextAlign::Left, span.family);
+                             wui::TextAlign::Left, span.family, span.italic);
                 // Underline / strike-through are drawn as rules in the span's
                 // own colour (annotations add their coloured marks on top).
                 const wui::Color lineColor = ArgbToColor(span.color);

@@ -29,7 +29,9 @@ public:
                       const DocxNumbering& numbering,
                       const std::function<int(const std::string&)>& imageResolver,
                       std::vector<Block>& blocks, std::vector<HeadingInfo>& headings,
-                      std::wstring& fullText, std::wstring& error);
+                      std::wstring& fullText, std::vector<NoteDef>& notes,
+                      std::vector<NoteDef>& endnotes, PageFurniture& furniture,
+                      std::wstring& error);
 };
 
 } // namespace docx

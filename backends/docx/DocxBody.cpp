@@ -4,6 +4,7 @@
 #include "Widget.h" // wui::Utf8ToWide
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cwctype>
 #include <map>
@@ -37,7 +38,35 @@ struct ParseContext {
     const DocxNumbering& numbering;
     const std::function<int(const std::string&)>& images;
     std::wstring& text;
+    std::vector<NoteDef>& notes;
+    std::vector<NoteDef>& endnotes;
+    int noteCounter = 0;
+    int endnoteCounter = 0;
 };
+
+// Applies character-case transforms at parse time: TextSpan carries the final
+// glyphs only, so allCaps/smallCaps must be baked into the Ch stream here.
+void AppendText(ParseContext& ctx, std::vector<Ch>& out, const std::wstring& s,
+                const CharProps& props, int noteRef = 0) {
+    if (props.hidden) return;
+    CharProps baked = props;
+    std::wstring glyphs = s;
+    if (baked.caps == 1) {
+        for (wchar_t& c : glyphs) c = static_cast<wchar_t>(std::towupper(c));
+    } else if (baked.caps == -1) {
+        for (wchar_t& c : glyphs) c = static_cast<wchar_t>(std::towupper(c));
+        baked.size *= 0.78f;  // small caps: uppercase字形，缩小字号
+    }
+    for (wchar_t ch : glyphs) {
+        Ch c;
+        c.ch = ch;
+        c.props = baked;
+        c.index = ctx.text.size();
+        c.noteRef = noteRef;
+        ctx.text.push_back(ch);
+        out.push_back(std::move(c));
+    }
+}
 
 struct Segment {
     enum Kind { Text, Image, PageBreak } kind = Text;
@@ -45,19 +74,6 @@ struct Segment {
     int image = -1;
     float w = 0, h = 0;
 };
-
-void AppendText(ParseContext& ctx, std::vector<Ch>& out, const std::wstring& s,
-                const CharProps& props) {
-    if (props.hidden) return;
-    for (wchar_t ch : s) {
-        Ch c;
-        c.ch = ch;
-        c.props = props;
-        c.index = ctx.text.size();
-        ctx.text.push_back(ch);
-        out.push_back(std::move(c));
-    }
-}
 
 pugi::xml_node FindDescendant(pugi::xml_node node, const char* local, int depth = 0) {
     if (!node || depth > 32) return pugi::xml_node();
@@ -132,8 +148,13 @@ void CollectInline(ParseContext& ctx, pugi::xml_node node, const CharProps& inhe
                     CharProps sup = props;
                     sup.size *= 0.72f;
                     sup.vertAlign = 1;
-                    AppendText(ctx, textSegment(),
-                               L"[" + std::to_wstring(AttrInt(part, "id", 0)) + L"]", sup);
+                    const int id = AttrInt(part, "id", 0);
+                    const bool footnote = pn == "footnoteReference";
+                    if (footnote) ++ctx.noteCounter; else ++ctx.endnoteCounter;
+                    // noteRef carries the note id; sign distinguishes footnotes
+                    // from endnotes. The inline marker stays "[id]" as in M1.
+                    AppendText(ctx, textSegment(), L"[" + std::to_wstring(id) + L"]",
+                               sup, footnote ? id : -id);
                 } else if (pn == "drawing") {
                     const pugi::xml_node blip = FindDescendant(part, "blip");
                     if (!blip) continue;
@@ -248,6 +269,203 @@ void FlushText(std::vector<Ch>& pending, const ParaProps& para, float baseSize,
     pending.clear();
 }
 
+// ---------------------------------------------------------------------------
+// M2: page furniture (headers / footers) and notes (footnotes / endnotes).
+// Both are parsed from their own package parts into Ch streams; fields are
+// baked as Ch with props.field = 1 (PAGE) / 2 (NUMPAGES) and substituted by the
+// layout pass once the page count is known.
+// ---------------------------------------------------------------------------
+
+int FieldKind(const std::string& instr) {
+    std::string upper;
+    for (char c : instr) upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    if (upper.find("NUMPAGES") != std::string::npos) return 2;
+    if (upper.find("PAGE") != std::string::npos) return 1;
+    return 0;
+}
+
+int FieldKind(const std::wstring& instr) {
+    std::wstring upper;
+    for (wchar_t c : instr) upper.push_back(static_cast<wchar_t>(std::towupper(c)));
+    if (upper.find(L"NUMPAGES") != std::wstring::npos) return 2;
+    if (upper.find(L"PAGE") != std::wstring::npos) return 1;
+    return 0;
+}
+
+// Collects runs from a header/footer/note part. `ctx.text` is intentionally
+// left untouched: furniture text lives outside the document's offset space.
+void CollectFurnitureRuns(ParseContext& ctx, pugi::xml_node node,
+                          const CharProps& inherited, std::vector<Ch>& out,
+                          std::wstring* sink, int depth = 0) {
+    if (!node || depth > 32) return;
+    bool inField = false;
+    bool fieldEmitted = false;
+    bool skipResult = false;
+    std::string fieldInstr;
+    auto emitFieldMarker = [&](int field, const CharProps& props) {
+        if (!field) return;
+        CharProps fp = props;
+        fp.field = field;
+        Ch c;
+        c.ch = L'1';
+        c.props = fp;
+        out.push_back(std::move(c));
+        if (sink) sink->push_back(L'1');
+    };
+    for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling()) {
+        const std::string name = XmlLocal(child.name());
+        if (name == "r" || name == "smartTag" || name == "ins") {
+            CharProps props = inherited;
+            const pugi::xml_node rPr = Child(child, "rPr");
+            const pugi::xml_node rStyle = rPr ? Child(rPr, "rStyle") : pugi::xml_node();
+            if (rStyle) ctx.style.ResolveCharacter(Attr(rStyle, "val"), props);
+            ctx.style.ApplyRPr(rPr, props);
+            for (pugi::xml_node part = child.first_child(); part; part = part.next_sibling()) {
+                const std::string pn = XmlLocal(part.name());
+                if (pn == "t") {
+                    // A complex field caches its last computed value in a w:t
+                    // between fldChar separate/end. The layout substitutes the
+                    // real page number, so keep only the field marker.
+                    if (skipResult) continue;
+                    const std::wstring s = NodeText(part);
+                    for (wchar_t ch : s) {
+                        Ch c;
+                        c.ch = ch;
+                        c.props = props;
+                        c.index = sink ? sink->size() : 0;
+                        if (sink) sink->push_back(ch);
+                        out.push_back(std::move(c));
+                    }
+                } else if (pn == "fldSimple") {
+                    emitFieldMarker(FieldKind(Attr(part, "instr")), props);
+                } else if (pn == "fldChar") {
+                    const std::string type = Attr(part, "fldCharType");
+                    if (type == "begin") {
+                        inField = true;
+                        fieldEmitted = false;
+                        skipResult = false;
+                        fieldInstr.clear();
+                    } else if (type == "separate") {
+                        if (inField && !fieldEmitted) {
+                            emitFieldMarker(FieldKind(fieldInstr), props);
+                            fieldEmitted = true;
+                            skipResult = true;
+                        }
+                    } else if (type == "end") {
+                        inField = false;
+                        skipResult = false;
+                        fieldInstr.clear();
+                    }
+                } else if (pn == "instrText") {
+                    if (inField) fieldInstr += part.text().get();
+                } else if (pn == "tab") {
+                    Ch c;
+                    c.ch = L'\t';
+                    c.props = props;
+                    out.push_back(std::move(c));
+                    if (sink) sink->push_back(L'\t');
+                }
+            }
+        } else if (name == "hyperlink" || name == "sdt") {
+            const pugi::xml_node content = name == "sdt" ? Child(child, "sdtContent") : child;
+            CollectFurnitureRuns(ctx, content ? content : child, inherited, out, sink, depth + 1);
+        }
+    }
+}
+
+std::vector<Ch> ParseFurniturePart(ParseContext& ctx, const std::string& part,
+                                   std::wstring& sink) {
+    std::vector<Ch> out;
+    if (part.empty()) return out;
+    const pugi::xml_node root = ctx.package.Xml(part);
+    if (!root) return out;
+    for (pugi::xml_node p = root.first_child(); p; p = p.next_sibling()) {
+        if (!NodeIs(p, "p")) continue;
+        if (!out.empty()) {
+            Ch nl;
+            nl.ch = L'\n';
+            out.push_back(std::move(nl));
+            sink.push_back(L'\n');
+        }
+        // Paragraph style contributes to header/footer text appearance.
+        CharProps props = ctx.style.DefaultChar();
+        ParaProps para = ctx.style.DefaultPara();
+        const pugi::xml_node pPr = Child(p, "pPr");
+        const pugi::xml_node pStyle = pPr ? Child(pPr, "pStyle") : pugi::xml_node();
+        if (pStyle) ctx.style.ResolveParagraph(Attr(pStyle, "val"), para, props);
+        ctx.style.ApplyPPr(pPr, para, props);
+        CollectFurnitureRuns(ctx, p, props, out, &sink);
+    }
+    return out;
+}
+
+void ParseNotes(ParseContext& ctx, const std::string& part, bool endnotes) {
+    if (part.empty()) return;
+    const pugi::xml_node root = ctx.package.Xml(part);
+    if (!root) return;
+    std::vector<NoteDef>& target = endnotes ? ctx.endnotes : ctx.notes;
+    for (pugi::xml_node node = root.first_child(); node; node = node.next_sibling()) {
+        const std::string name = XmlLocal(node.name());
+        const char* wanted = endnotes ? "endnote" : "footnote";
+        if (name != wanted) continue;
+        const int id = AttrInt(node, "id", -1);
+        if (id <= 0) continue;  // separators / continuation notices
+        NoteDef note;
+        note.id = id;
+        std::wstring sink;
+        for (pugi::xml_node p = node.first_child(); p; p = p.next_sibling()) {
+            if (!NodeIs(p, "p")) continue;
+            if (!note.chars.empty()) {
+                Ch nl;
+                nl.ch = L'\n';
+                note.chars.push_back(std::move(nl));
+                sink.push_back(L'\n');
+            }
+            CharProps props = ctx.style.DefaultChar();
+            ParaProps para = ctx.style.DefaultPara();
+                const pugi::xml_node pPr = Child(p, "pPr");
+            const pugi::xml_node pStyle = pPr ? Child(pPr, "pStyle") : pugi::xml_node();
+            if (pStyle) ctx.style.ResolveParagraph(Attr(pStyle, "val"), para, props);
+            ctx.style.ApplyPPr(pPr, para, props);
+            CollectFurnitureRuns(ctx, p, props, note.chars, &sink);
+        }
+        target.push_back(std::move(note));
+    }
+}
+
+void ParseFurniture(ParseContext& ctx, PageFurniture& out) {
+    // settings.xml: evenAndOddHeaders; sectPr: titlePg + header/footer refs.
+    const std::string settingsPart = ctx.package.SettingsPart();
+    if (!settingsPart.empty()) {
+        const pugi::xml_node settings = ctx.package.Xml(settingsPart);
+        if (settings && Child(settings, "evenAndOddHeaders")) out.evenAndOdd = true;
+    }
+    const pugi::xml_node body = Child(ctx.package.MainDocument(), "body");
+    if (!body) return;
+    const pugi::xml_node sectPr = Child(body, "sectPr");
+    if (!sectPr) return;
+    out.titlePg = static_cast<bool>(Child(sectPr, "titlePg"));
+    std::wstring sink;
+    for (pugi::xml_node ref = sectPr.first_child(); ref; ref = ref.next_sibling()) {
+        const std::string kind = XmlLocal(ref.name());
+        if (kind != "headerReference" && kind != "footerReference") continue;
+        const std::string type = Attr(ref, "type", "default");
+        const std::string part = ctx.package.TargetOf(ctx.package.MainPart(), Attr(ref, "id"));
+        if (part.empty()) continue;
+        std::vector<Ch>* slot = nullptr;
+        if (kind == "headerReference") {
+            if (type == "first") slot = &out.headerFirst;
+            else if (type == "even") slot = &out.headerEven;
+            else slot = &out.header;
+        } else {
+            if (type == "first") slot = &out.footerFirst;
+            else if (type == "even") slot = &out.footerEven;
+            else slot = &out.footer;
+        }
+        *slot = ParseFurniturePart(ctx, part, sink);
+    }
+}
+
 void ParseTable(ParseContext& ctx, pugi::xml_node tbl, std::vector<Block>& blocks) {
     Block block;
     block.kind = Block::TableBlock;
@@ -317,6 +535,12 @@ void ParseTable(ParseContext& ctx, pugi::xml_node tbl, std::vector<Block>& block
                 }
                 const pugi::xml_node span = Child(tcPr, "gridSpan");
                 if (span) cell.colSpan = std::clamp(AttrInt(span, "val", 1), 1, 64);
+                const pugi::xml_node vAlign = Child(tcPr, "vAlign");
+                if (vAlign) {
+                    const std::string v = Attr(vAlign, "val");
+                    if (v == "center") cell.vAlign = 1;
+                    else if (v == "bottom") cell.vAlign = 2;
+                }
                 const pugi::xml_node merge = Child(tcPr, "vMerge");
                 if (merge) {
                     const std::string val = Attr(merge, "val", "continue");
@@ -405,8 +629,15 @@ void ParseContainer(ParseContext& ctx, pugi::xml_node container,
             float baseSize = kBodySizeDip;
             int level = -1;
             bool sectionBreak = false;
-            if (!CollectParagraph(ctx, node, segs, para, baseSize, level, sectionBreak))
+            CollectParagraph(ctx, node, segs, para, baseSize, level, sectionBreak);
+            if (segs.empty()) {
+                // Word still gives an empty paragraph one full line of height.
+                // A section-break paragraph is represented by the page break
+                // below, so it must not contribute an extra blank line.
+                if (!sectionBreak)
+                    blocks.push_back(ParagraphBlock({}, para, baseSize));
                 continue;
+            }
             const int blockIndex = static_cast<int>(blocks.size());
             std::vector<Ch> pending;
             for (const auto& seg : segs) {
@@ -456,18 +687,26 @@ bool DocxBody::Parse(DocxPackage& package, const DocxStyle& style,
                      const DocxNumbering& numbering,
                      const std::function<int(const std::string&)>& imageResolver,
                      std::vector<Block>& blocks, std::vector<HeadingInfo>& headings,
-                     std::wstring& fullText, std::wstring& error) {
+                     std::wstring& fullText, std::vector<NoteDef>& notes,
+                     std::vector<NoteDef>& endnotes, PageFurniture& furniture,
+                     std::wstring& error) {
     blocks.clear();
     headings.clear();
     fullText.clear();
+    notes.clear();
+    endnotes.clear();
+    furniture = PageFurniture{};
     const pugi::xml_node root = package.MainDocument();
     const pugi::xml_node body = Child(root, "body");
     if (!body) {
         error = L"DOCX document has no body";
         return false;
     }
-    ParseContext ctx{package, style, numbering, imageResolver, fullText};
+    ParseContext ctx{package, style, numbering, imageResolver, fullText, notes, endnotes};
     ParseContainer(ctx, body, blocks, headings);
+    ParseNotes(ctx, package.FootnotesPart(), false);
+    ParseNotes(ctx, package.EndnotesPart(), true);
+    ParseFurniture(ctx, furniture);
     return true;
 }
 

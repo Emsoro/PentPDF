@@ -7,6 +7,9 @@ The fixtures are committed so --selftest has no Python dependency at build time.
 from pathlib import Path
 
 from docx import Document
+from docx.opc.constants import CONTENT_TYPE as CT, RELATIONSHIP_TYPE as RT
+from docx.opc.packuri import PackURI
+from docx.opc.part import Part
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.oxml import OxmlElement
@@ -94,8 +97,24 @@ def make_sample():
     strike.font.strike = True
     p.add_run(" — 中英文混排 with CJK text.")
 
+    # Empty paragraphs are real layout lines in Word. Keep a tight body pair
+    # beside the "我的植物朋友" + blank + body pair so selftest can measure the
+    # extra line contributed by the empty paragraph.
+    doc.add_paragraph("空行对照标题")
+    doc.add_paragraph("空行对照正文A")
+    doc.add_paragraph("我的植物朋友")
+    doc.add_paragraph()
+    doc.add_paragraph("空行对照正文B")
+
     p = doc.add_paragraph("首行缩进段落：这是一段中文文本，用于验证首行缩进、字体回退与自动换行是否正确。")
     p.paragraph_format.first_line_indent = Inches(0.3)
+
+    # Literal full-width spaces at the start of a Chinese paragraph are a very
+    # common alternative to w:ind/@firstLine. Keep an identical plain paragraph
+    # beside it so selftest can compare the rendered span widths directly.
+    plain = "全角空格对照：同样文本用于比较段首宽度。"
+    doc.add_paragraph(plain)
+    doc.add_paragraph("\u3000\u3000" + plain)
 
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -146,10 +165,80 @@ def make_sample():
     print(path)
 
 
+def add_chinese_numbering(doc):
+    """Appends a real chineseCounting list and returns its w:numId.
+
+    python-docx default List Number style always generates decimal numbering,
+    so the fixture needs a custom abstractNum to exercise PentPdf's Chinese
+    numbering parser.
+    """
+    numbering = doc.part.numbering_part.element
+    abstract_ids = [
+        int(el.get(qn("w:abstractNumId")))
+        for el in numbering.findall(qn("w:abstractNum"))
+        if el.get(qn("w:abstractNumId")) is not None
+    ]
+    num_ids = [
+        int(el.get(qn("w:numId")))
+        for el in numbering.findall(qn("w:num"))
+        if el.get(qn("w:numId")) is not None
+    ]
+    abstract_id = max(abstract_ids, default=-1) + 1
+    num_id = max(num_ids, default=0) + 1
+
+    abstract = OxmlElement("w:abstractNum")
+    abstract.set(qn("w:abstractNumId"), str(abstract_id))
+    lvl = OxmlElement("w:lvl")
+    lvl.set(qn("w:ilvl"), "0")
+    for tag, value in (("start", "1"), ("numFmt", "chineseCounting"),
+                       ("lvlText", "第%1章"), ("lvlJc", "left")):
+        node = OxmlElement(f"w:{tag}")
+        node.set(qn("w:val"), value)
+        lvl.append(node)
+    p_pr = OxmlElement("w:pPr")
+    ind = OxmlElement("w:ind")
+    ind.set(qn("w:left"), "720")
+    ind.set(qn("w:hanging"), "360")
+    p_pr.append(ind)
+    lvl.append(p_pr)
+    abstract.append(lvl)
+
+    # Keep abstractNum elements before num elements, as required by OOXML.
+    existing_nums = numbering.findall(qn("w:num"))
+    if existing_nums:
+        numbering.insert(list(numbering).index(existing_nums[0]), abstract)
+    else:
+        numbering.append(abstract)
+
+    num = OxmlElement("w:num")
+    num.set(qn("w:numId"), str(num_id))
+    abstract_ref = OxmlElement("w:abstractNumId")
+    abstract_ref.set(qn("w:val"), str(abstract_id))
+    num.append(abstract_ref)
+    numbering.append(num)
+    return num_id
+
+
+def apply_numbering(paragraph, num_id):
+    p_pr = paragraph._p.get_or_add_pPr()
+    num_pr = OxmlElement("w:numPr")
+    ilvl = OxmlElement("w:ilvl")
+    ilvl.set(qn("w:val"), "0")
+    num_id_node = OxmlElement("w:numId")
+    num_id_node.set(qn("w:val"), str(num_id))
+    num_pr.append(ilvl)
+    num_pr.append(num_id_node)
+    p_pr.append(num_pr)
+
+
 def make_sample2():
     doc = Document()
 
     section = doc.sections[0]
+    # A deliberately tall page (6x12in) makes the page-aspect regression test
+    # unambiguous: a viewport-ratio page would be ~0.71, this must be 0.50.
+    section.page_width = Inches(6)
+    section.page_height = Inches(12)
     header = section.header.paragraphs[0]
     header.text = "PentPdf DOCX — header "
     add_field(header, "PAGE")
@@ -180,8 +269,9 @@ def make_sample2():
     p_pr.append(borders)
 
     doc.add_heading("中文编号与长表格", level=2)
-    doc.add_paragraph("中文编号示例", style="List Number")
-    doc.add_paragraph("第二项", style="List Number")
+    chinese_num_id = add_chinese_numbering(doc)
+    apply_numbering(doc.add_paragraph("中文编号示例"), chinese_num_id)
+    apply_numbering(doc.add_paragraph("第二项"), chinese_num_id)
 
     table = doc.add_table(rows=24, cols=3)
     table.style = "Table Grid"
@@ -193,9 +283,64 @@ def make_sample2():
             shade(row.cells[0], "D9E2F3")
     doc.add_paragraph("长表格跨页验证。")
 
+    # Vertical alignment cells (top / center / bottom) for M2.
+    table = doc.add_table(rows=1, cols=3)
+    table.style = "Table Grid"
+    labels = ["valign top", "valign center", "valign bottom"]
+    values = ["top", "center", "bottom"]
+    for c in range(3):
+        cell = table.cell(0, c)
+        cell.text = f"{labels[c]}\n{values[c]}\nextra line"
+        tc_pr = cell._tc.get_or_add_tcPr()
+        va = OxmlElement("w:vAlign")
+        va.set(qn("w:val"), ["top", "center", "bottom"][c])
+        tc_pr.append(va)
+
+    add_footnotes(doc)
+
     path = OUT / "sample2.docx"
     doc.save(path)
     print(path)
+
+
+def add_footnotes(doc):
+    """Adds a real footnotes part with two notes and references in the body.
+
+    python-docx has no footnote API, so the OPC part is built by hand. The
+    fixture only needs valid OOXML that the PentPdf parser consumes.
+    """
+    W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    ns = f' xmlns:w="{W}"'
+    notes = [
+        (1, "Footnote separator"),
+        (2, "First footnote body text."),
+        (3, "Second footnote body text."),
+    ]
+    parts = []
+    for ident, text in notes:
+        if ident == 1:
+            parts.append(
+                f'<w:footnote{ns} w:id="1" w:type="separator"><w:p><w:r><w:t>-</w:t></w:r></w:p></w:footnote>'
+            )
+        else:
+            parts.append(
+                f'<w:footnote{ns} w:id="{ident}"><w:p><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:footnote>'
+            )
+    blob = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:footnotes{ns}>' + "".join(parts) + "</w:footnotes>").encode("utf-8")
+
+    partname = PackURI("/word/footnotes.xml")
+    part = Part(partname, CT.WML_FOOTNOTES, blob, doc.part.package)
+    doc.part.relate_to(part, RT.FOOTNOTES)
+
+    # Add a paragraph with two footnote references.
+    p = doc.add_paragraph("Footnote references: ")
+    for ident in (2, 3):
+        run = p.add_run()
+        ref = OxmlElement("w:footnoteReference")
+        ref.set(qn("w:id"), str(ident))
+        run._r.append(ref)
+    return part
 
 
 if __name__ == "__main__":

@@ -189,8 +189,14 @@ void DocxStyle::ApplyRPr(pugi::xml_node rPr, CharProps& c) const {
             c.italic = OnOff(node);
         } else if (name == "u") {
             c.underline = Attr(node, "val", "single") != "none";
-        } else if (name == "strike" || name == "dstrike") {
+        } else if (name == "strike") {
             c.strike = OnOff(node);
+        } else if (name == "dstrike") {
+            c.dstrike = OnOff(node);
+        } else if (name == "caps") {
+            c.caps = OnOff(node) ? 1 : 0;
+        } else if (name == "smallCaps") {
+            c.caps = OnOff(node) ? -1 : 0;
         } else if (name == "vanish") {
             c.hidden = OnOff(node);
         } else if (name == "color") {
@@ -250,6 +256,23 @@ void DocxStyle::ApplyPPr(pugi::xml_node pPr, ParaProps& p, CharProps& c) const {
             p.keepNext = OnOff(node);
         } else if (name == "keepLines") {
             p.keepLines = OnOff(node);
+        } else if (name == "widowControl") {
+            p.widowControl = OnOff(node);
+        } else if (name == "tabs") {
+            for (pugi::xml_node tab = node.first_child(); tab; tab = tab.next_sibling()) {
+                if (!NodeIs(tab, "tab")) continue;
+                TabStop stop;
+                stop.pos = static_cast<float>(AttrInt(tab, "pos", 0)) / 20.0f * kDipPerPt;
+                const std::string val = Attr(tab, "val", "left");
+                if (val == "center") stop.align = 1;
+                else if (val == "right" || val == "end") stop.align = 2;
+                else if (val == "decimal") stop.align = 3;
+                const std::string leader = Attr(tab, "leader", "none");
+                if (leader == "dot") stop.leader = 1;
+                else if (leader == "hyphen") stop.leader = 2;
+                else if (leader == "underscore" || leader == "heavy") stop.leader = 3;
+                p.tabs.push_back(stop);
+            }
         } else if (name == "numPr") {
             const pugi::xml_node numId = Child(node, "numId");
             const pugi::xml_node ilvl = Child(node, "ilvl");
@@ -266,6 +289,12 @@ void DocxStyle::ApplyPPr(pugi::xml_node pPr, ParaProps& p, CharProps& c) const {
             if (bottom && OnOff(bottom, true) && Attr(bottom, "val") != "nil") {
                 p.borderWidth = std::max(1.0f, AttrInt(bottom, "sz", 4) * 0.1875f);
                 p.border = ParseHexColor(Attr(bottom, "color"), 0xFF9CA3AF);
+            }
+            const pugi::xml_node top = Child(node, "top");
+            if (top && OnOff(top, true) && Attr(top, "val") != "nil") {
+                p.borderTop = ParseHexColor(Attr(top, "color"), 0xFF9CA3AF);
+                if (p.borderWidth <= 0)
+                    p.borderWidth = std::max(1.0f, AttrInt(top, "sz", 4) * 0.1875f);
             }
         } else if (name == "rPr") {
             ApplyRPr(node, c); // paragraph-mark formatting

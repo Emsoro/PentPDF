@@ -258,8 +258,9 @@ std::string FileNameFromPath(const std::string& path) {
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
-float MeasureText(const std::wstring& text, float fontSize, int weight) {
-    if (auto* svc = wui::TextSystem::Get()) return svc->Measure(text, fontSize, weight).w;
+float MeasureText(const std::wstring& text, float fontSize, int weight, bool italic = false) {
+    if (auto* svc = wui::TextSystem::Get())
+        return svc->Measure(text, fontSize, weight, L"", italic).w;
     return static_cast<float>(text.size()) * fontSize * 0.55f;
 }
 
@@ -1088,6 +1089,7 @@ std::vector<EpubDocument::Block> EpubDocument::ExtractBlocks(
         float size = 14.0f;
         int weight = wui::WeightNormal;
         uint32_t color = 0xFF23273D;
+        bool italic = false;
     };
     Style cur;
     // Open elements, for both style inheritance and CSS ancestor matching.
@@ -1116,7 +1118,7 @@ std::vector<EpubDocument::Block> EpubDocument::ExtractBlocks(
     auto pushRun = [](std::vector<Run>& out, Run run) {
         if (run.text.empty()) return;
         if (!out.empty() && out.back().size == run.size && out.back().weight == run.weight &&
-            out.back().color == run.color) {
+            out.back().color == run.color && out.back().italic == run.italic) {
             out.back().text += run.text;
         } else {
             out.push_back(std::move(run));
@@ -1128,6 +1130,7 @@ std::vector<EpubDocument::Block> EpubDocument::ExtractBlocks(
         run.size = cur.size;
         run.weight = cur.weight;
         run.color = cur.color;
+        run.italic = cur.italic;
         pushRun(out, std::move(run));
     };
     auto trimRuns = [](std::vector<Run>& runs) {
@@ -1362,6 +1365,7 @@ std::vector<EpubDocument::Block> EpubDocument::ExtractBlocks(
     auto applyTag = [&](const std::string& name, const Tag& tag, Style& style,
                         const std::vector<const Tag*>& ancestors) {
         if (name == "b" || name == "strong" || name == "th") style.weight = wui::WeightBold;
+        else if (name == "i" || name == "em") style.italic = true;
         else if (name == "small") style.size *= 0.85f;
         else if (name == "big") style.size *= 1.2f;
         else if (name == "sub" || name == "sup") style.size *= 0.75f;
@@ -1378,8 +1382,11 @@ std::vector<EpubDocument::Block> EpubDocument::ExtractBlocks(
         // Stylesheet colour first, then inline style/font colour wins.
         style.color = cssColorFor(tag, ancestors, style.color);
         auto css = tag.attrs.find("style");
-        if (css != tag.attrs.end())
+        if (css != tag.attrs.end()) {
             ApplyCssDeclarations(css->second, style.size, style.color, style.weight);
+            if (css->second.find("font-style") != std::string::npos)
+                style.italic = css->second.find("italic") != std::string::npos;
+        }
         auto color = tag.attrs.find("color");
         if (color != tag.attrs.end()) style.color = ParseCssColor(color->second, style.color);
     };
@@ -1585,12 +1592,13 @@ std::vector<EpubDocument::Block> EpubDocument::ExtractBlocks(
     return blocks;
 }
 
-float EpubDocument::CharAdvance(wchar_t ch, float fontSize, int weight) const {
+float EpubDocument::CharAdvance(wchar_t ch, float fontSize, int weight, bool italic) const {
     // Quantise the size to 1/4 DIP so a float never splits one cache entry into
     // thousands -- pagination only needs sub-pixel accuracy at these sizes.
-    const uint64_t sizeKey = static_cast<uint64_t>(std::lround(fontSize * 4.0f)) & 0xFFFF;
+    const uint64_t sizeKey = static_cast<uint64_t>(std::lround(fontSize * 4.0f)) & 0x7FFF;
     const uint64_t key = (static_cast<uint64_t>(static_cast<uint16_t>(ch)) << 24) |
-                         (static_cast<uint64_t>(weight & 0xFF) << 16) | sizeKey;
+                         (static_cast<uint64_t>(weight & 0xFF) << 16) |
+                         (static_cast<uint64_t>(italic ? 1 : 0) << 15) | sizeKey;
     const auto it = advanceCache_.find(key);
     if (it != advanceCache_.end()) return it->second;
     float advance = 0;
@@ -1599,11 +1607,11 @@ float EpubDocument::CharAdvance(wchar_t ch, float fontSize, int weight) const {
         // space measures as zero. That made `pre` blocks (C# listings, tables)
         // pack far more text onto a line than fits. Measure the edge of a probe
         // string instead: "| |" minus "||" is one space.
-        advance = MeasureText(std::wstring(L"| |"), fontSize, weight) -
-                  MeasureText(std::wstring(L"||"), fontSize, weight);
+        advance = MeasureText(std::wstring(L"| |"), fontSize, weight, italic) -
+                  MeasureText(std::wstring(L"||"), fontSize, weight, italic);
         if (advance <= 0.0f) advance = fontSize * 0.28f;
     } else {
-        advance = MeasureText(std::wstring(1, ch), fontSize, weight);
+        advance = MeasureText(std::wstring(1, ch), fontSize, weight, italic);
     }
     advanceCache_.emplace(key, advance);
     return advance;
@@ -1661,6 +1669,7 @@ void EpubDocument::PaginateChapter(int index) {
         float size;
         int weight;
         uint32_t color;
+        bool italic;
         size_t index;
     };
 
@@ -1677,13 +1686,15 @@ void EpubDocument::PaginateChapter(int index) {
         while (i < end) {
             size_t j = i + 1;
             while (j < end && chars[j].size == chars[i].size &&
-                   chars[j].weight == chars[i].weight && chars[j].color == chars[i].color)
+                   chars[j].weight == chars[i].weight && chars[j].color == chars[i].color &&
+                   chars[j].italic == chars[i].italic)
                 ++j;
             std::wstring text;
             float width = 0;
             for (size_t k = i; k < j; ++k) {
                 text.push_back(chars[k].ch);
-                width += CharAdvance(chars[k].ch, px(chars[k].size), chars[k].weight);
+                width += CharAdvance(chars[k].ch, px(chars[k].size), chars[k].weight,
+                                     chars[k].italic);
             }
             TextSpan span;
             span.index = static_cast<int>(chars[i].index);
@@ -1692,6 +1703,7 @@ void EpubDocument::PaginateChapter(int index) {
             span.fontSize = px(chars[i].size);
             span.weight = chars[i].weight;
             span.color = chars[i].color;
+            span.italic = chars[i].italic;
             span.paint = true;
             span.box = box;
             current.spans.push_back(std::move(span));
@@ -1785,6 +1797,7 @@ void EpubDocument::PaginateChapter(int index) {
                         tableSize = std::max(tableSize, run.size);
                         for (wchar_t ch : run.text) {
                             chars.push_back(Ch{ch, run.size, run.weight, run.color,
+                                               run.italic,
                                                chapter.text.size() + flat.size()});
                             flat.push_back(ch);
                         }
@@ -1822,7 +1835,7 @@ void EpubDocument::PaginateChapter(int index) {
                         size_t lastSpace = std::wstring::npos;
                         while (i < chars.size() && chars[i].ch != L'\n') {
                             const float advance =
-                                CharAdvance(chars[i].ch, px(chars[i].size), chars[i].weight);
+                                CharAdvance(chars[i].ch, px(chars[i].size), chars[i].weight, chars[i].italic);
                             if (width + advance > cellW && i > start) break;
                             if (chars[i].ch == L' ') lastSpace = i;
                             width += advance;
@@ -1871,7 +1884,7 @@ void EpubDocument::PaginateChapter(int index) {
         for (const auto& run : block.runs) {
             maxSize = std::max(maxSize, run.size);
             for (wchar_t ch : run.text) {
-                chars.push_back(Ch{ch, run.size, run.weight, run.color, idx++});
+                chars.push_back(Ch{ch, run.size, run.weight, run.color, run.italic, idx++});
             }
             chapter.text += run.text;
         }
@@ -1899,7 +1912,7 @@ void EpubDocument::PaginateChapter(int index) {
             size_t lastSpace = std::wstring::npos;
             while (i < chars.size()) {
                 if (chars[i].ch == L'\n') break;
-                const float advance = CharAdvance(chars[i].ch, px(chars[i].size), chars[i].weight);
+                const float advance = CharAdvance(chars[i].ch, px(chars[i].size), chars[i].weight, chars[i].italic);
                 if (lineWidth + advance > lineAvail && i > start) break;
                 if (chars[i].ch == L' ') lastSpace = i;
                 lineWidth += advance;
@@ -2076,7 +2089,7 @@ int EpubDocument::HitTestChar(int page, const wui::Point& pagePoint) {
         float acc = 0;
         const float target = pagePoint.x - r.x;
         for (size_t i = 0; i < span.text.size(); ++i) {
-            const float advance = CharAdvance(span.text[i], span.fontSize, span.weight);
+            const float advance = CharAdvance(span.text[i], span.fontSize, span.weight, span.italic);
             if (acc + advance * 0.5f > target) return span.index + static_cast<int>(i);
             acc += advance;
         }
@@ -2095,7 +2108,7 @@ std::vector<wui::Rect> EpubDocument::QuadsForRange(int page, int start, int end)
         auto prefixWidth = [&](int count) {
             float width = 0;
             for (int i = 0; i < count; ++i)
-                width += CharAdvance(span.text[static_cast<size_t>(i)], span.fontSize, span.weight);
+                width += CharAdvance(span.text[static_cast<size_t>(i)], span.fontSize, span.weight, span.italic);
             return width;
         };
         const float x0 = prefixWidth(a - span.index);
