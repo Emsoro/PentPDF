@@ -767,8 +767,6 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             if (style.border[1]) result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
             if (style.border[2]) result->rules.push_back(wui::Rect{rect.Right() - 1.0f, rect.y, 1.0f, rect.h});
             if (style.border[3]) result->rules.push_back(wui::Rect{rect.x, rect.Bottom() - 1.0f, rect.w, 1.0f});
-        } else if (!covered) {
-            result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
         }
 
         // AutoFilter dropdown marker on header cells (paint-only, not selectable).
@@ -783,6 +781,18 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             arrow.color = 0xFF44546Au;
             arrow.paint = true;
             result->spans.push_back(std::move(arrow));
+        }
+
+        // Excel's default worksheet grid. Draw it per cell after merging so a
+        // merged range gets one outer rectangle and no internal lines, and skip
+        // covered cells entirely. Explicit cell borders may add a second rule at
+        // the same edge; that keeps bordered tables crisp without hiding the
+        // default grid in the rest of the sheet.
+        if (!covered) {
+            result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
+            result->rules.push_back(wui::Rect{rect.x, rect.Bottom() - 1.0f, rect.w, 1.0f});
+            result->rules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
+            result->rules.push_back(wui::Rect{rect.Right() - 1.0f, rect.y, 1.0f, rect.h});
         }
     };
 

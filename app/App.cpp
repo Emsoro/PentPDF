@@ -860,6 +860,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                         if (s.index < 0 && s.text == L"1") headerNumbers = true;
                                     }
                                 }
+                                size_t gridLines = 0;
+                                if (xpage)
+                                    for (const auto& rule : xpage->rules)
+                                        if (rule.w <= 1.5f || rule.h <= 1.5f) ++gridLines;
                                 const std::wstring xtext = xbook->doc->TextForRange(1, 0, 128);
                                 auto xoutline = std::dynamic_pointer_cast<
                                     wui::ObservableList<pent::OutlineNode>>(xvm.Outline.Get());
@@ -899,6 +903,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L", xlsxClip=" + std::to_wstring(clipped) +
                                     L", xlsxHeaders=" +
                                         std::to_wstring(headerLetters && headerNumbers) +
+                                    L", xlsxGridlines=" +
+                                        std::to_wstring(gridLines > 50) +
                                     L", xlsxFormula=" + std::to_wstring(
                                         xtext.find(L"42") != std::wstring::npos) +
                                     L", xlsxMerge=" + std::to_wstring(xd->HasMerge()) +
@@ -993,6 +999,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             return;
                         }
                         auto probeBook = pent::AsBook(probeVm.Book.Get());
+                        auto* probeXlsx = dynamic_cast<pent::XlsxDocument*>(
+                            probeBook && probeBook->doc ? probeBook->doc.get() : nullptr);
                         const int probePages = probeBook->doc->PageCount();
                         const auto probePage = probeBook->doc->RenderPage(1, 1.0f, 1.0f);
                         const std::wstring probeText =
@@ -1014,7 +1022,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             std::to_wstring(probePage && probePage->h > 1.0f) + L"/" +
                             std::to_wstring(probeVisible) + L"/" +
                             std::to_wstring(expected &&
-                                probeText.find(expected) != std::wstring::npos);
+                                probeText.find(expected) != std::wstring::npos) + L"/" +
+                            std::to_wstring(probeXlsx && probeXlsx->HasMerge());
                     };
                     probeWorkbook(L"sample1.xlsx", L"xlsxSample1", nullptr);
                     probeWorkbook(L"sample2.xlsx", L"xlsxSample2", nullptr);
