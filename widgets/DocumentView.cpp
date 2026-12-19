@@ -981,9 +981,12 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                                      ArgbToColor(span.background));
                     if (clipW > 0)
                         ctx.PushClip(wui::Rect{x, y, clipW, height});
+                    const wui::TextAlign textAlign = span.align == 1
+                        ? wui::TextAlign::Center
+                        : (span.align == 2 ? wui::TextAlign::Right : wui::TextAlign::Left);
                     ctx.DrawText(span.text, wui::Rect{x, y, width, height},
                                  ArgbToColor(span.color), span.fontSize * scale, span.weight,
-                                 wui::TextAlign::Left, span.family, span.italic);
+                                 textAlign, span.family, span.italic);
                     // Underline / strike-through are drawn as rules in the span's
                     // own colour (annotations add their coloured marks on top).
                     const wui::Color lineColor = ArgbToColor(span.color);

@@ -41,6 +41,8 @@ struct TextSpan {
     // Spreadsheet: this span belongs to the fixed left panel (row numbers or
     // frozen columns) and is painted in the foreground pass.
     bool gridFrozen = false;
+    // Spreadsheet wrapped cells: 0 = left, 1 = center, 2 = right per line.
+    int align = 0;
 };
 
 // A picture that sits in a reflowable text flow. The bitmap is decoded once and

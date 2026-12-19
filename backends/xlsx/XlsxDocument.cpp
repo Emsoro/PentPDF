@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cwctype>
+#include <map>
 #include <set>
 
 namespace pent {
@@ -34,6 +35,48 @@ std::wstring Fold(const std::wstring& s) {
     out.reserve(s.size());
     for (wchar_t c : s) out.push_back(static_cast<wchar_t>(std::towlower(c)));
     return out;
+}
+
+int CALLBACK CollectInstalledFonts(const LOGFONTW* lf, const TEXTMETRICW*, DWORD,
+                                   LPARAM param) {
+    if (!lf || !param || lf->lfFaceName[0] == L'@') return 1;
+    auto* fonts = reinterpret_cast<std::map<std::wstring, std::wstring>*>(param);
+    fonts->emplace(Fold(lf->lfFaceName), lf->lfFaceName);
+    return 1;
+}
+
+const std::map<std::wstring, std::wstring>& InstalledFonts() {
+    static const std::map<std::wstring, std::wstring> fonts = [] {
+        std::map<std::wstring, std::wstring> found;
+        HDC dc = GetDC(nullptr);
+        if (dc) {
+            LOGFONTW filter{};
+            filter.lfCharSet = DEFAULT_CHARSET;
+            EnumFontFamiliesExW(dc, &filter,
+                                reinterpret_cast<FONTENUMPROCW>(CollectInstalledFonts),
+                                reinterpret_cast<LPARAM>(&found), 0);
+            ReleaseDC(nullptr, dc);
+        }
+        return found;
+    }();
+    return fonts;
+}
+
+// Excel substitutes an installed face when a workbook names a font that is not
+// on the machine. DirectWrite's anonymous fallback is usually the UI font; here
+// we first try the same-name prefix, which also matches the workbook's
+// "DejaVu Sans" -> "DejaVu Sans Mono" substitution on this machine.
+std::wstring BestInstalledFamily(const std::wstring& family) {
+    if (family.empty()) return family;
+    const auto& fonts = InstalledFonts();
+    const std::wstring key = Fold(family);
+    if (auto exact = fonts.find(key); exact != fonts.end()) return exact->second;
+    std::wstring best;
+    for (const auto& [normalized, name] : fonts) {
+        if (normalized.size() <= key.size() || normalized.rfind(key, 0) != 0) continue;
+        if (best.empty() || name.size() < best.size()) best = name;
+    }
+    return best.empty() ? family : best;
 }
 
 double RuleNumber(const std::string& s) {
@@ -91,7 +134,7 @@ bool HasNonAscii(const std::wstring& text) {
 // run contains CJK characters. Route those runs through a CJK family so
 // DirectWrite does not have to guess (and so measurement matches painting).
 std::wstring ResolveFamily(const std::wstring& family, const std::wstring& text) {
-    if (!ContainsCjk(text)) return family;
+    if (!ContainsCjk(text)) return BestInstalledFamily(family);
     if (family.empty()) return L"Microsoft YaHei";
     static const wchar_t* kCjkFamilies[] = {
         L"microsoft yahei", L"微软雅黑", L"simsun", L"宋体", L"simhei", L"黑体",
@@ -906,6 +949,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             span.clipWidth = clipWidth;
             span.wrapText = style.wrap;
             span.gridFrozen = col < frozenCols_;
+            if (style.wrap) span.align = style.hAlign;
             if (style.fill) span.background = style.fill;
             result->spans.push_back(std::move(span));
 

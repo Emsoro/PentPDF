@@ -285,7 +285,10 @@ bool XlsxStyles::Load(pugi::xml_node styles, pugi::xml_node theme, std::wstring&
             const std::string h = Attr(al, "horizontal");
             xf.hAlign = h == "center" || h == "centerContinuous" ? 1 : (h == "right" ? 2 : 0);
             const std::string v = Attr(al, "vertical");
-            xf.vAlign = v == "center" ? 1 : (v == "bottom" ? 2 : 0);
+            // OOXML omits the attribute for the default alignment, which is
+            // bottom (Excel). Treating absent as top made every default cell sit
+            // at the wrong edge of its row.
+            xf.vAlign = v == "center" ? 1 : (v == "top" ? 0 : 2);
             xf.wrap = Attr(al, "wrapText") == "1" || Attr(al, "wrapText") == "true";
         }
         xfs_.push_back(xf);
