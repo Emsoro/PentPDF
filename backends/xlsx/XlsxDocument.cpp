@@ -1095,6 +1095,14 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         if (cell && !covered) {
             xlsx::XlsxCellStyle style = styles_.Get(cell->style);
             ApplyConditional(*sheet, style, cell, row, col);
+            if ((style.fill >> 24) != 0) {
+                // Cell shading belongs to the whole cell (including the blank
+                // space below wrapped text), not just to the text span box.
+                PageBox fillBox;
+                fillBox.rect = rect;
+                fillBox.fill = style.fill;
+                result->boxes.push_back(std::move(fillBox));
+            }
             std::wstring text = styles_.Format(*cell, pkg_.Date1904());
 
             const std::wstring family = ResolveFamily(style.family, text);
@@ -1170,7 +1178,6 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             span.wrapText = style.wrap;
             span.gridFrozen = col < frozenCols_;
             if (style.wrap) span.align = style.hAlign;
-            if (style.fill) span.background = style.fill;
             result->spans.push_back(std::move(span));
 
             cursor += static_cast<int>(text.size()) + 1;
