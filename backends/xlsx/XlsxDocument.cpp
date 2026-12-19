@@ -344,7 +344,11 @@ void XlsxDocument::SetViewport(float w, float h, float) {
     if (nhRow <= 0.5f) nhRow = 15.0f * xlsx::kXlsxPointToDip;
     const float usableH = std::max(nhRow, nh - kXlsxColHeaderHeight);
     const int nPer = std::max(1, static_cast<int>(std::floor(usableH / nhRow)));
-    const int nFrozenRows = sheet ? std::clamp(sheet->Freeze().ySplit, 0, nPer - 1) : 0;
+    // Keep the workbook's frozen rows even when their total height exceeds the
+    // viewport (e.g. CV32E40P_interrupts.xlsx freezes rows 1-55). Excel keeps
+    // them pinned rather than silently unfreezing the tail of the range.
+    const int nFrozenRows = sheet
+        ? std::clamp(sheet->Freeze().ySplit, 0, std::max(0, sheet->MaxRow())) : 0;
     const int nFrozenCols = sheet ? std::max(0, sheet->Freeze().xSplit) : 0;
     const int nBand = std::max(1, nPer - nFrozenRows);
     // The view re-publishes the viewport on every Arrange. Re-laying out only
