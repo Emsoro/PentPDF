@@ -36,14 +36,14 @@ void AppendUtf8(std::string& out, unsigned int cp) {
 
 } // namespace
 
-std::string XmlDecode(const std::string& raw) {
+std::string XmlDecode(std::string_view raw) {
     std::string out;
     out.reserve(raw.size());
     for (size_t i = 0; i < raw.size(); ++i) {
         if (raw[i] != '&') { out.push_back(raw[i]); continue; }
         const size_t semi = raw.find(';', i + 1);
         if (semi == std::string::npos || semi - i > 12) { out.push_back(raw[i]); continue; }
-        const std::string ent = raw.substr(i + 1, semi - i - 1);
+        const std::string ent(raw.substr(i + 1, semi - i - 1));
         if (ent == "amp") out.push_back('&');
         else if (ent == "lt") out.push_back('<');
         else if (ent == "gt") out.push_back('>');
@@ -69,13 +69,14 @@ std::string XmlDecode(const std::string& raw) {
 void FastXml::SkipMisc() {
     // Called with data_[pos_] == '<'. Skips comments, PI, DOCTYPE and CDATA;
     // CDATA's body is appended to value_ and emitted as Text by the caller.
-    const std::string& d = data_;
+    const std::string_view d = data_;
     if (d.compare(pos_, 4, "<!--") == 0) {
         const size_t end = d.find("-->", pos_ + 4);
         pos_ = end == std::string::npos ? d.size() : end + 3;
     } else if (d.compare(pos_, 9, "<![CDATA[") == 0) {
         const size_t end = d.find("]]>", pos_ + 9);
-        value_.assign(d, pos_ + 9, end == std::string::npos ? std::string::npos : end - pos_ - 9);
+        const size_t len = end == std::string::npos ? d.size() - pos_ - 9 : end - pos_ - 9;
+        value_.assign(d.data() + pos_ + 9, len);
         pos_ = end == std::string::npos ? d.size() : end + 3;
     } else if (d.compare(pos_, 2, "<?") == 0) {
         const size_t end = d.find("?>", pos_ + 2);
@@ -100,7 +101,7 @@ void FastXml::SkipMisc() {
 }
 
 void FastXml::ParseTag() {
-    const std::string& d = data_;
+    const std::string_view d = data_;
     // pos_ at '<'.
     bool closing = false;
     size_t i = pos_ + 1;
@@ -113,7 +114,7 @@ void FastXml::ParseTag() {
         if (std::isspace(static_cast<unsigned char>(c)) || c == '>' || c == '/') break;
         ++i;
     }
-    name_ = XmlLocal(d.substr(nameStart, i - nameStart).c_str());
+    name_ = XmlLocal(std::string(d.substr(nameStart, i - nameStart)).c_str());
     attrs_.clear();
     value_.clear();
 
@@ -126,7 +127,7 @@ void FastXml::ParseTag() {
         const size_t aStart = i;
         while (i < d.size() && d[i] != '=' &&
                !std::isspace(static_cast<unsigned char>(d[i])) && d[i] != '>' && d[i] != '/') ++i;
-        const std::string aName = XmlLocal(d.substr(aStart, i - aStart).c_str());
+        const std::string aName = XmlLocal(std::string(d.substr(aStart, i - aStart)).c_str());
         while (i < d.size() && std::isspace(static_cast<unsigned char>(d[i]))) ++i;
         std::string aValue;
         if (i < d.size() && d[i] == '=') {
@@ -167,10 +168,11 @@ bool FastXml::Next() {
     name_.clear();
     value_.clear();
     attrs_.clear();
-    if (pos_ >= data_.size()) return false;
+    tokenBegin_ = pos_;
+    if (pos_ >= data_.size()) { tokenEnd_ = pos_; return false; }
 
     if (data_[pos_] == '<') {
-        const std::string& d = data_;
+        const std::string_view d = data_;
         if (d.compare(pos_, 9, "<![CDATA[") == 0 ||
             d.compare(pos_, 4, "<!--") == 0 ||
             d.compare(pos_, 2, "<?") == 0 ||
@@ -178,9 +180,11 @@ bool FastXml::Next() {
             value_.clear();
             SkipMisc();
             type_ = Type::Text;
+            tokenEnd_ = pos_;
             return true;
         }
         ParseTag();
+        tokenEnd_ = pos_;
         return true;
     }
 
@@ -190,6 +194,7 @@ bool FastXml::Next() {
     value_ = XmlDecode(data_.substr(start, end - start));
     pos_ = end;
     type_ = Type::Text;
+    tokenEnd_ = pos_;
     return true;
 }
 

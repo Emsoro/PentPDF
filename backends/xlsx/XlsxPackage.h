@@ -39,6 +39,9 @@ public:
     std::string StylesPart() const;
     std::string SharedStringsPart() const;
     std::string ThemePart() const;
+    // Shared strings are loaded once per workbook and referenced by every
+    // sheet, so a 100 MB string table is never copied per worksheet.
+    const std::vector<std::string>& SharedStrings();
     bool Date1904() const { return date1904_; }
 
 private:
@@ -49,6 +52,8 @@ private:
     std::map<std::string, std::unique_ptr<pugi::xml_document>> xmlCache_;
     std::map<std::string, std::map<std::string, std::string>> rels_; // source -> id -> target
     std::vector<SheetInfo> sheets_;
+    std::vector<std::string> sharedStrings_;
+    bool sharedStringsLoaded_ = false;
     std::string workbookPart_ = "xl/workbook.xml";
     bool date1904_ = false;
     bool xmlTooBig_ = false;

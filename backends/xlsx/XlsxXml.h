@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -47,7 +48,7 @@ inline int AttrInt(const pugi::xml_node& node, const char* local, int fallback =
 bool OnOff(const pugi::xml_node& node, bool absentValue = true);
 
 // Decodes the five XML entities plus numeric character references into UTF-8.
-std::string XmlDecode(const std::string& raw);
+std::string XmlDecode(std::string_view raw);
 
 // A minimal forward-only XML tokenizer. It yields Start / End / Empty / Text
 // events and exposes attributes by local name. Comments, processing
@@ -56,13 +57,19 @@ class FastXml {
 public:
     enum class Type { None, Start, End, Empty, Text };
 
-    explicit FastXml(std::string data) : data_(std::move(data)) {}
+    explicit FastXml(std::string_view data) : data_(data) {}
 
     bool Next();
     Type type() const { return type_; }
     const std::string& name() const { return name_; }
     const std::string& value() const { return value_; }
     int depth() const { return depth_; }
+    // Byte offsets of the current token inside the input. For an End token,
+    // tokenEnd() is just past the closing '>'; elementStart() therefore gives
+    // the full [start, end) range of an element when the Start and End events
+    // are paired by the caller.
+    size_t tokenBegin() const { return tokenBegin_; }
+    size_t tokenEnd() const { return tokenEnd_; }
 
     size_t attrCount() const { return attrs_.size(); }
     bool attr(size_t i, std::string& name, std::string& value) const;
@@ -73,8 +80,10 @@ private:
     void SkipMisc();
     void ParseTag();
 
-    std::string data_;
+    std::string_view data_;
     size_t pos_ = 0;
+    size_t tokenBegin_ = 0;
+    size_t tokenEnd_ = 0;
     Type type_ = Type::None;
     std::string name_;
     std::string value_;

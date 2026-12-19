@@ -1,7 +1,8 @@
-// One worksheet: compact cells plus the sparse metadata needed to lay out a
+// One worksheet: compact row index plus the sparse metadata needed to lay out a
 // virtual grid (column widths, row heights, merges, freeze, filter, conditional
-// formatting). The worksheet XML is streamed with FastXml; shared strings and
-// metadata parts are parsed with pugixml DOM.
+// formatting). The sheet XML is never kept as a DOM: an index pass records the
+// byte range of each <row>, and cell values are parsed on demand in row blocks
+// that live in a small LRU cache.
 #pragma once
 
 #include "XlsxCell.h"
@@ -12,8 +13,11 @@
 #include <cstdint>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -54,6 +58,11 @@ struct CondRule {
 
 class XlsxSheet {
 public:
+    XlsxSheet();
+    ~XlsxSheet();
+    XlsxSheet(const XlsxSheet&) = delete;
+    XlsxSheet& operator=(const XlsxSheet&) = delete;
+
     bool Load(XlsxPackage& pkg, const SheetInfo& info, std::wstring& error);
     void Close();
 
@@ -67,9 +76,6 @@ public:
     bool RowHidden(int row) const;
     bool ColHidden(int col) const;
 
-    // [begin, end) indices into Cells() for a row (cells are sorted by row/col).
-    std::pair<size_t, size_t> RowRange(int row) const;
-    const std::vector<XlsxCell>& Cells() const { return cells_; }
     const XlsxCell* FindCell(int row, int col) const;
     const std::vector<MergeRange>& Merges() const { return merges_; }
     const MergeRange* MergeFor(int row, int col) const;
@@ -83,15 +89,40 @@ public:
     const std::vector<XlsxCellStyle>& Dxfs() const { return dxfs_; }
     const std::wstring& Name() const { return name_; }
 
+    // Incremented whenever metadata or the row index changes. The document
+    // compares this to decide whether virtual pages must be rebuilt.
+    uint64_t Revision() const { return revision_; }
+    // Number of row blocks currently cached (selftest/diagnostic helper).
+    size_t CachedRowBlockCount() const { return rowBlocks_.size(); }
+
 private:
-    void LoadSharedStrings(XlsxPackage& pkg, const std::string& part);
+    struct RowSpan {
+        int row = 0;
+        uint64_t begin = 0; // offset of '<row'
+        uint64_t end = 0;   // just past '</row>' or the self-closing tag
+    };
+    struct RowBlock {
+        std::vector<XlsxCell> cells; // sorted by row, column
+    };
+    struct CachedBlock {
+        uint64_t stamp = 0;
+        std::shared_ptr<const RowBlock> block;
+    };
+
     void LoadDxfs(XlsxPackage& pkg, const std::string& part);
-    void ParseWorksheet(std::string& xml);
+    void ParseIndex(std::string_view xml);
+    void ParseRows(std::string_view xml, int fallbackRow,
+                   std::vector<XlsxCell>& out) const;
+    std::shared_ptr<const RowBlock> EnsureRowBlock(int block) const;
     int ColFromRef(const std::string& ref, int& row) const;
 
     std::wstring name_;
-    std::vector<XlsxCell> cells_;
-    std::vector<std::string> shared_;
+    std::string xml_;
+    const std::vector<std::string>* shared_ = nullptr;
+    std::vector<RowSpan> rows_;
+    mutable std::unordered_map<int, CachedBlock> rowBlocks_;
+    mutable uint64_t cacheStamp_ = 0;
+
     std::vector<ColDef> cols_;
     std::map<int, float> rowHeights_;
     std::set<int> hiddenRows_;
@@ -105,6 +136,7 @@ private:
     int maxCol_ = 0;
     float defaultRowH_ = 15.0f;
     float defaultColW_ = 48.0f;
+    uint64_t revision_ = 0;
 };
 
 } // namespace xlsx

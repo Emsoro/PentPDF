@@ -29,6 +29,12 @@ int HexDigit(char c) {
     return -1;
 }
 
+void CollectText(const pugi::xml_node& node, std::string& out) {
+    if (!node) return;
+    if (NodeIs(node, "t")) { out += node.text().get(); return; }
+    for (pugi::xml_node c = node.first_child(); c; c = c.next_sibling()) CollectText(c, out);
+}
+
 } // namespace
 
 std::string XlsxPackage::Resolve(const std::string& part, const std::string& target) const {
@@ -183,8 +189,25 @@ void XlsxPackage::Close() {
     xmlCache_.clear();
     rels_.clear();
     sheets_.clear();
+    sharedStrings_.clear();
+    sharedStringsLoaded_ = false;
     workbookPart_ = "xl/workbook.xml";
     date1904_ = false;
+}
+
+const std::vector<std::string>& XlsxPackage::SharedStrings() {
+    if (sharedStringsLoaded_) return sharedStrings_;
+    sharedStringsLoaded_ = true;
+    const std::string part = SharedStringsPart();
+    if (part.empty() || !zip_.Has(part)) return sharedStrings_;
+    pugi::xml_node root = Xml(part);
+    for (pugi::xml_node si = root.first_child(); si; si = si.next_sibling()) {
+        if (!NodeIs(si, "si")) continue;
+        std::string text;
+        CollectText(si, text);
+        sharedStrings_.push_back(std::move(text));
+    }
+    return sharedStrings_;
 }
 
 std::string XlsxPackage::StylesPart() const {
