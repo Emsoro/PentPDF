@@ -136,10 +136,14 @@ struct PageFurniture {
     std::vector<Ch> footerFirst;
     std::vector<Ch> headerEven;
     std::vector<Ch> footerEven;
+    float pageMarginL = 0;  // DIPs; 0 means use the document page setup
+    float pageMarginR = 0;
+    float pageMarginT = 0;
+    float pageMarginB = 0;
 };
 
 struct Block {
-    enum Kind { Paragraph, Image, TableBlock, PageBreak } kind = Paragraph;
+    enum Kind { Paragraph, Image, TableBlock, PageBreak, SectionBreak } kind = Paragraph;
     std::vector<Ch> chars;
     ParaProps para;
     float baseSize = 16.5f;
@@ -149,6 +153,7 @@ struct Block {
     bool heading = false;
     int headingLevel = 0;
     int headingIndex = -1;
+    bool continuous = false;  // SectionBreak: no forced page break
 };
 
 } // namespace docx

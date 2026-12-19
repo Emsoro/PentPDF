@@ -31,6 +31,7 @@ public:
                       std::vector<Block>& blocks, std::vector<HeadingInfo>& headings,
                       std::wstring& fullText, std::vector<NoteDef>& notes,
                       std::vector<NoteDef>& endnotes, PageFurniture& furniture,
+                      std::vector<PageFurniture>& sectionFurniture,
                       std::wstring& error);
 };
 

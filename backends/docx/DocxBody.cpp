@@ -120,7 +120,7 @@ void CollectInline(ParseContext& ctx, pugi::xml_node node, const CharProps& inhe
                 const std::string pn = XmlLocal(part.name());
                 if (pn == "t") {
                     AppendText(ctx, textSegment(), NodeText(part), props);
-                } else if (pn == "tab" || pn == "cr") {
+                } else if (pn == "tab" || pn == "ptab" || pn == "cr") {
                     AppendText(ctx, textSegment(), L"\t", props);
                 } else if (pn == "br") {
                     const std::string type = Attr(part, "type");
@@ -182,10 +182,11 @@ void CollectInline(ParseContext& ctx, pugi::xml_node node, const CharProps& inhe
                 // w:pict / VML is deliberately ignored in M1.
             }
         } else if (name == "hyperlink") {
-            CharProps props = inherited;
-            props.color = 0xFF0563C1;
-            props.underline = true;
-            CollectInline(ctx, child, props, segs, depth + 1);
+            // WordprocessingML does not colour a hyperlink by itself: its runs
+            // carry the Hyperlink style (or direct formatting) when Word wants
+            // blue/underline. Forcing it here turned TOC entries blue while
+            // Word shows them in the TOC style.
+            CollectInline(ctx, child, inherited, segs, depth + 1);
         } else if (name == "AlternateContent") {
             // Word text boxes live inside mc:Choice/wps:wsp/wps:txbx. Prefer
             // the modern branch so the same text is not counted twice from
@@ -236,7 +237,8 @@ std::wstring SegmentsTitle(const std::vector<Segment>& segs) {
 // Resolves pPr (including pStyle and numbering) and collects the paragraph's
 // inline content. `level` is the 0-based outline level, or -1.
 bool CollectParagraph(ParseContext& ctx, pugi::xml_node p, std::vector<Segment>& segs,
-                      ParaProps& para, float& baseSize, int& level, bool& sectionBreak) {
+                      ParaProps& para, float& baseSize, int& level, bool& sectionBreak,
+                      bool& sectionContinuous) {
     if (!p) return false;
     const pugi::xml_node pPr = Child(p, "pPr");
     const pugi::xml_node pStyle = pPr ? Child(pPr, "pStyle") : pugi::xml_node();
@@ -246,6 +248,11 @@ bool CollectParagraph(ParseContext& ctx, pugi::xml_node p, std::vector<Segment>&
     ctx.style.ResolveParagraph(styleId, resolved, charProps);
     ctx.style.ApplyPPr(pPr, resolved, charProps);
     para = resolved;
+    // Tab stops are stored relative to the text column's left edge in the XML,
+    // while line layout measures from the paragraph's indented text start.
+    // Shift them by the left indent so a right tab at the margin stays at the
+    // margin for indented paragraphs (TOC levels 2..5).
+    for (auto& tab : para.tabs) tab.pos = std::max(0.0f, tab.pos - para.indLeft);
     level = -1;
 
     for (int i = 1; i <= 6; ++i) {
@@ -259,11 +266,16 @@ bool CollectParagraph(ParseContext& ctx, pugi::xml_node p, std::vector<Segment>&
     }
 
     sectionBreak = false;
+    sectionContinuous = false;
     if (pPr) {
         const pugi::xml_node sectPr = Child(pPr, "sectPr");
         const pugi::xml_node type = sectPr ? Child(sectPr, "type") : pugi::xml_node();
         const std::string v = type ? Attr(type, "val") : std::string();
-        sectionBreak = !v.empty() && v != "continuous";
+        // Omitted type means nextPage in WordprocessingML. Treating it as
+        // continuous dropped the cover/TOC section break in documents where
+        // the section type is the default.
+        sectionBreak = sectPr != nullptr;
+        sectionContinuous = sectPr && v == "continuous";
     }
 
     if (para.numbering) {
@@ -463,18 +475,28 @@ void ParseNotes(ParseContext& ctx, const std::string& part, bool endnotes) {
     }
 }
 
-void ParseFurniture(ParseContext& ctx, PageFurniture& out) {
-    // settings.xml: evenAndOddHeaders; sectPr: titlePg + header/footer refs.
-    const std::string settingsPart = ctx.package.SettingsPart();
-    if (!settingsPart.empty()) {
-        const pugi::xml_node settings = ctx.package.Xml(settingsPart);
-        if (settings && Child(settings, "evenAndOddHeaders")) out.evenAndOdd = true;
+void CollectSectionNodes(pugi::xml_node node, std::vector<pugi::xml_node>& out) {
+    for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling()) {
+        if (NodeIs(child, "sectPr")) {
+            out.push_back(child);
+            continue;
+        }
+        CollectSectionNodes(child, out);
     }
-    const pugi::xml_node body = Child(ctx.package.MainDocument(), "body");
-    if (!body) return;
-    const pugi::xml_node sectPr = Child(body, "sectPr");
+}
+
+void ParseFurnitureFrom(ParseContext& ctx, pugi::xml_node sectPr, bool evenAndOdd,
+                        PageFurniture& out) {
+    out = PageFurniture{};
+    out.evenAndOdd = evenAndOdd;
     if (!sectPr) return;
     out.titlePg = static_cast<bool>(Child(sectPr, "titlePg"));
+    if (const pugi::xml_node pgMar = Child(sectPr, "pgMar")) {
+        out.pageMarginL = TwipsToDip(std::max(0, AttrInt(pgMar, "left", 1440)));
+        out.pageMarginR = TwipsToDip(std::max(0, AttrInt(pgMar, "right", 1440)));
+        out.pageMarginT = TwipsToDip(std::max(0, AttrInt(pgMar, "top", 1440)));
+        out.pageMarginB = TwipsToDip(std::max(0, AttrInt(pgMar, "bottom", 1440)));
+    }
     std::wstring sink;
     for (pugi::xml_node ref = sectPr.first_child(); ref; ref = ref.next_sibling()) {
         const std::string kind = XmlLocal(ref.name());
@@ -623,7 +645,9 @@ void ParseTable(ParseContext& ctx, pugi::xml_node tbl, std::vector<Block>& block
                 float baseSize = kBodySizeDip;
                 int level = -1;
                 bool sectionBreak = false;
-                if (!CollectParagraph(ctx, child, segs, para, baseSize, level, sectionBreak))
+                bool sectionContinuous = false;
+                if (!CollectParagraph(ctx, child, segs, para, baseSize, level, sectionBreak,
+                                      sectionContinuous))
                     continue;
                 if (!first) {
                     Ch nl;
@@ -659,13 +683,21 @@ void ParseContainer(ParseContext& ctx, pugi::xml_node container,
             float baseSize = kBodySizeDip;
             int level = -1;
             bool sectionBreak = false;
-            CollectParagraph(ctx, node, segs, para, baseSize, level, sectionBreak);
+            bool sectionContinuous = false;
+            CollectParagraph(ctx, node, segs, para, baseSize, level, sectionBreak,
+                             sectionContinuous);
             if (segs.empty()) {
                 // Word still gives an empty paragraph one full line of height.
                 // A section-break paragraph is represented by the page break
                 // below, so it must not contribute an extra blank line.
-                if (!sectionBreak)
+                if (sectionBreak) {
+                    Block sb;
+                    sb.kind = Block::SectionBreak;
+                    sb.continuous = sectionContinuous;
+                    blocks.push_back(std::move(sb));
+                } else {
                     blocks.push_back(ParagraphBlock({}, para, baseSize));
+                }
                 continue;
             }
             const int blockIndex = static_cast<int>(blocks.size());
@@ -691,9 +723,10 @@ void ParseContainer(ParseContext& ctx, pugi::xml_node container,
             }
             FlushText(pending, para, baseSize, blocks);
             if (sectionBreak) {
-                Block pb;
-                pb.kind = Block::PageBreak;
-                blocks.push_back(std::move(pb));
+                Block sb;
+                sb.kind = Block::SectionBreak;
+                sb.continuous = sectionContinuous;
+                blocks.push_back(std::move(sb));
             }
             if (level >= 0) {
                 HeadingInfo info;
@@ -719,6 +752,7 @@ bool DocxBody::Parse(DocxPackage& package, const DocxStyle& style,
                      std::vector<Block>& blocks, std::vector<HeadingInfo>& headings,
                      std::wstring& fullText, std::vector<NoteDef>& notes,
                      std::vector<NoteDef>& endnotes, PageFurniture& furniture,
+                     std::vector<PageFurniture>& sectionFurniture,
                      std::wstring& error) {
     blocks.clear();
     headings.clear();
@@ -726,6 +760,7 @@ bool DocxBody::Parse(DocxPackage& package, const DocxStyle& style,
     notes.clear();
     endnotes.clear();
     furniture = PageFurniture{};
+    sectionFurniture.clear();
     const pugi::xml_node root = package.MainDocument();
     const pugi::xml_node body = Child(root, "body");
     if (!body) {
@@ -736,7 +771,20 @@ bool DocxBody::Parse(DocxPackage& package, const DocxStyle& style,
     ParseContainer(ctx, body, blocks, headings);
     ParseNotes(ctx, package.FootnotesPart(), false);
     ParseNotes(ctx, package.EndnotesPart(), true);
-    ParseFurniture(ctx, furniture);
+    bool evenAndOdd = false;
+    const std::string settingsPart = package.SettingsPart();
+    if (!settingsPart.empty()) {
+        const pugi::xml_node settings = package.Xml(settingsPart);
+        if (settings && Child(settings, "evenAndOddHeaders")) evenAndOdd = true;
+    }
+    std::vector<pugi::xml_node> sectionNodes;
+    CollectSectionNodes(body, sectionNodes);
+    for (pugi::xml_node sectPr : sectionNodes) {
+        PageFurniture section;
+        ParseFurnitureFrom(ctx, sectPr, evenAndOdd, section);
+        sectionFurniture.push_back(std::move(section));
+    }
+    if (!sectionFurniture.empty()) furniture = sectionFurniture.back();
     return true;
 }
 

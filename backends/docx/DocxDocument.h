@@ -29,6 +29,7 @@ public:
         std::vector<TextSpan> furniture;  // header / footer / footnote (M2)
         std::vector<wui::Rect> footnoteRules;
         int footnotesOnPage = 0;          // count of footnotes placed here
+        int section = 0;                  // section index for header/footer choice
     };
 
     ~DocxDocument() override { Close(); }
@@ -87,6 +88,7 @@ private:
     // Lays out one table row fragment; returns the consumed line count. Used
     // for both normal rows and cross-page row splitting.
     float LineHeightFor(float baseSize) const;
+    float LineHeightFor(float baseSize, const docx::ParaProps& para) const;
     float CharAdvance(const docx::Ch& ch) const;
     const std::wstring& FamilyFor(const docx::Ch& ch) const;
     int ImageFor(const std::string& relId, std::wstring& error);
@@ -100,6 +102,7 @@ private:
     std::vector<docx::NoteDef> notes_;
     std::vector<docx::NoteDef> endnotes_;
     docx::PageFurniture furniture_;
+    std::vector<docx::PageFurniture> sectionFurniture_;
     std::wstring text_;
     std::vector<int> headingPage_;
     std::vector<FlowPage> pages_;

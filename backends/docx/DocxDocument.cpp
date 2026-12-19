@@ -18,8 +18,6 @@ namespace {
 
 constexpr float kDefaultViewportW = 680.0f;
 constexpr float kDefaultViewportH = 960.0f;
-constexpr float kLineSpacing = 1.5f;
-constexpr float kParagraphGap = 0.35f;
 
 float MeasureText(const std::wstring& text, float size, int weight,
                   const std::wstring& family, bool italic) {
@@ -141,6 +139,7 @@ void DocxDocument::Close() {
     notes_.clear();
     endnotes_.clear();
     furniture_ = docx::PageFurniture{};
+    sectionFurniture_.clear();
     text_.clear();
     headingPage_.clear();
     pages_.clear();
@@ -257,6 +256,22 @@ void DocxDocument::ScaleParsedContent() {
     scaleChars(furniture_.footerFirst);
     scaleChars(furniture_.headerEven);
     scaleChars(furniture_.footerEven);
+    furniture_.pageMarginL *= s;
+    furniture_.pageMarginR *= s;
+    furniture_.pageMarginT *= s;
+    furniture_.pageMarginB *= s;
+    for (auto& section : sectionFurniture_) {
+        scaleChars(section.header);
+        scaleChars(section.footer);
+        scaleChars(section.headerFirst);
+        scaleChars(section.footerFirst);
+        scaleChars(section.headerEven);
+        scaleChars(section.footerEven);
+        section.pageMarginL *= s;
+        section.pageMarginR *= s;
+        section.pageMarginT *= s;
+        section.pageMarginB *= s;
+    }
     contentScale_ = pageScale_;
 }
 
@@ -290,7 +305,7 @@ bool DocxDocument::Open(const std::wstring& path, std::wstring& error) {
     const auto resolver = [&](const std::string& id) { return ImageFor(id, error); };
     if (!docx::DocxBody::Parse(package_, style_, numbering_, resolver,
                                blocks_, headings_, text_, notes_, endnotes_,
-                               furniture_, error))
+                               furniture_, sectionFurniture_, error))
         return false;
     if (package_.XmlTooComplex()) {
         error = L"DOCX XML is too large or deeply nested";
@@ -356,8 +371,16 @@ float DocxDocument::CharAdvance(const docx::Ch& ch) const {
 }
 
 float DocxDocument::LineHeightFor(float baseSize) const {
-    const std::wstring empty;
-    return std::max(baseSize * kLineSpacing, TextLineHeight(baseSize, empty));
+    // Word's single line spacing for the common Latin document faces is about
+    // 1.25× the type size. The renderer's generic 1.33-1.45 line box made every
+    // DOCX paginate 15-20% too tall compared with Word.
+    return baseSize * 1.25f;
+}
+
+float DocxDocument::LineHeightFor(float baseSize, const docx::ParaProps& para) const {
+    if (para.lineExact > 0) return para.lineExact;
+    const float multiple = std::clamp(para.lineMultiple, 0.5f, 5.0f);
+    return LineHeightFor(baseSize) * multiple;
 }
 
 DocxDocument::TabLayout DocxDocument::ResolveTab(
@@ -412,9 +435,23 @@ std::vector<DocxDocument::Line> DocxDocument::BreakLines(
         while (i < chars.size()) {
             if (chars[i].ch == L'\n') break;
             const float lineIndent = lines.empty() ? firstIndent : 0.0f;
-            const float advance = chars[i].ch == L'\t'
-                ? ResolveTab(chars, i, chars.size(), lineIndent + width, tabs).gap
-                : CharAdvance(chars[i]);
+            float advance = 0.0f;
+            if (chars[i].ch == L'\t') {
+                advance = ResolveTab(chars, i, chars.size(), lineIndent + width, tabs).gap;
+                // A right tab sitting on the text margin must keep its trailing
+                // page number on the same line. Rounding a stop a fraction past
+                // the column edge used to split "title | dots | number" into
+                // three lines; pull the leader in by that overshoot instead.
+                float afterW = 0;
+                for (size_t k = i + 1; k < chars.size() && chars[k].ch != L'\t' &&
+                                       chars[k].ch != L'\n'; ++k)
+                    afterW += CharAdvance(chars[k]);
+                const float room = limit - width;
+                if (advance + afterW > room + 0.01f)
+                    advance = std::max(4.0f, room - afterW);
+            } else {
+                advance = CharAdvance(chars[i]);
+            }
             if (width + advance > limit && i > start) break;
             if (IsDocxSpace(chars[i].ch) && chars[i].ch != L'\t') {
                 if (sawContent) lastSpace = i;
@@ -487,15 +524,38 @@ float DocxDocument::EmitFurniture(std::vector<TextSpan>& out,
     while (i < chars.size()) {
         const docx::Ch& lead = chars[i];
         if (lead.ch == L'\n') { ++i; lineY += lineH; x = startX; continue; }
+        if (lead.ch == L'\t') {
+            // Header/footer parts typically right-align the second run with a
+            // literal tab to the text margin. Reserve the room the remaining
+            // text on this line needs and place it at the right edge.
+            float remainder = 0;
+            for (size_t k = i + 1; k < chars.size() && chars[k].ch != L'\n'; ++k) {
+                if (chars[k].ch == L'\t') continue;
+                const std::wstring piece = fieldText(chars[k]);
+                for (wchar_t ch : piece) {
+                    docx::Ch tmp = chars[k];
+                    tmp.ch = ch;
+                    remainder += CharAdvance(tmp);
+                }
+            }
+            x = std::max(x, startX + availW - remainder);
+            ++i;
+            continue;
+        }
         size_t j = i + 1;
         while (j < chars.size() && chars[j].ch != L'\n' &&
+               chars[j].ch != L'\t' &&
                docx::SameStyle(chars[j].props, lead.props)) ++j;
         std::wstring text;
         float width = 0;
         for (size_t k = i; k < j; ++k) {
             const std::wstring piece = fieldText(chars[k]);
             text += piece;
-            for (wchar_t ch : piece) width += CharAdvance(chars[k]);
+            for (wchar_t ch : piece) {
+                docx::Ch tmp = chars[k];
+                tmp.ch = ch;
+                width += CharAdvance(tmp);
+            }
         }
         const float advance = j > i ? width : 0;
         if (x > startX && x + advance > startX + availW) {
@@ -528,12 +588,25 @@ void DocxDocument::Repaginate() {
     advanceCache_.clear();
 
     const float bodySize = docx::kBodySizeDip * pageScale_;
-    const float marginX = std::clamp(marginL_, 6.0f, layoutW_ * 0.35f);
-    const float marginRight = std::clamp(marginR_, 6.0f, layoutW_ * 0.35f);
-    const float marginY = std::clamp(marginT_, 6.0f, layoutH_ * 0.25f);
-    const float marginBottom = std::clamp(marginB_, 6.0f, layoutH_ * 0.25f);
-    const float availW = std::max(60.0f, layoutW_ - marginX - marginRight);
-    const float pageBottom = std::max(marginY + 60.0f, layoutH_ - marginBottom);
+    float marginX = 0, marginRight = 0, marginY = 0, marginBottom = 0;
+    float availW = 0, pageBottom = 0;
+    auto applySectionMargins = [&](int section) {
+        float l = marginL_, r = marginR_, t = marginT_, b = marginB_;
+        if (section >= 0 && static_cast<size_t>(section) < sectionFurniture_.size()) {
+            const auto& f = sectionFurniture_[static_cast<size_t>(section)];
+            if (f.pageMarginL > 0) l = f.pageMarginL;
+            if (f.pageMarginR > 0) r = f.pageMarginR;
+            if (f.pageMarginT > 0) t = f.pageMarginT;
+            if (f.pageMarginB > 0) b = f.pageMarginB;
+        }
+        marginX = std::clamp(l, 6.0f, layoutW_ * 0.35f);
+        marginRight = std::clamp(r, 6.0f, layoutW_ * 0.35f);
+        marginY = std::clamp(t, 6.0f, layoutH_ * 0.25f);
+        marginBottom = std::clamp(b, 6.0f, layoutH_ * 0.25f);
+        availW = std::max(60.0f, layoutW_ - marginX - marginRight);
+        pageBottom = std::max(marginY + 60.0f, layoutH_ - marginBottom);
+    };
+    applySectionMargins(0);
 
     std::map<int, std::vector<int>> headingByBlock;
     for (size_t i = 0; i < headings_.size(); ++i)
@@ -552,9 +625,13 @@ void DocxDocument::Repaginate() {
     FlowPage current;
     float y = marginY;
     bool fresh = true;
+    int currentSection = 0;
     auto newPage = [&]() {
-        if (!PageEmpty(current)) pages_.push_back(current);
+        if (!PageEmpty(current)) {
+            pages_.push_back(current);
+        }
         current = FlowPage{};
+        current.section = currentSection;
         y = marginY;
         fresh = true;
     };
@@ -636,6 +713,14 @@ void DocxDocument::Repaginate() {
 
         if (block.kind == docx::Block::PageBreak) {
             newPage();
+            continue;
+        }
+        if (block.kind == docx::Block::SectionBreak) {
+            if (!block.continuous) newPage();
+            ++currentSection;
+            current.section = currentSection;
+            applySectionMargins(currentSection);
+            if (!block.continuous) y = marginY;
             continue;
         }
         if (block.kind == docx::Block::Image) {
@@ -868,8 +953,9 @@ void DocxDocument::Repaginate() {
         const float indR = para.indRight * pageScale_;
         const float left = marginX + indL;
         const float colW = std::max(40.0f, availW - indL - indR);
-        const float lineH = LineHeightFor(block.baseSize);
+        const float lineH = LineHeightFor(block.baseSize, para);
         const float firstIndent = para.indFirst * pageScale_;
+        if (para.pageBreakBefore && !PageEmpty(current)) newPage();
         if (!fresh && para.spaceBefore > 0) y += para.spaceBefore;
         const auto lines = BreakLines(block.chars, colW, para.align,
                                       para.tabs, firstIndent);
@@ -887,7 +973,8 @@ void DocxDocument::Repaginate() {
                 BreakLines(blocks_[bi + 1].chars, colW, blocks_[bi + 1].para.align,
                            blocks_[bi + 1].para.tabs,
                            blocks_[bi + 1].para.indFirst * pageScale_).size()));
-            if (y + totalH + nextLines * LineHeightFor(blocks_[bi + 1].baseSize) > pageBottom)
+            if (y + totalH + nextLines * LineHeightFor(blocks_[bi + 1].baseSize,
+                                                      blocks_[bi + 1].para) > pageBottom)
                 newPage();
         }
         if (emptyPara && !PageEmpty(current) && y + lineH > pageBottom)
@@ -936,7 +1023,7 @@ void DocxDocument::Repaginate() {
         // An empty paragraph occupies a real line. It replaces the usual
         // inter-paragraph gap rather than adding a tiny fraction of it.
         if (emptyPara) y += lineH + para.spaceAfter;
-        else if (!fresh) y += para.spaceAfter + lineH * kParagraphGap;
+        else if (!fresh) y += para.spaceAfter;
         fresh = false;
     }
     // A document whose only content is empty paragraphs still has one page in
@@ -1013,16 +1100,20 @@ void DocxDocument::Repaginate() {
         // Footer / header: choose per-page variant, substitute PAGE/NUMPAGES.
         const bool first = p == 0;
         const bool even = (p % 2) == 1;
-        const std::vector<docx::Ch>* header = &furniture_.header;
-        const std::vector<docx::Ch>* footer = &furniture_.footer;
-        if (first && furniture_.titlePg && !furniture_.headerFirst.empty())
-            header = &furniture_.headerFirst;
-        else if (even && furniture_.evenAndOdd && !furniture_.headerEven.empty())
-            header = &furniture_.headerEven;
-        if (first && furniture_.titlePg && !furniture_.footerFirst.empty())
-            footer = &furniture_.footerFirst;
-        else if (even && furniture_.evenAndOdd && !furniture_.footerEven.empty())
-            footer = &furniture_.footerEven;
+        const docx::PageFurniture& furn =
+            page.section >= 0 && static_cast<size_t>(page.section) < sectionFurniture_.size()
+                ? sectionFurniture_[static_cast<size_t>(page.section)] : furniture_;
+        const bool firstInSection = p == 0 || pages_[static_cast<size_t>(p - 1)].section != page.section;
+        const std::vector<docx::Ch>* header = &furn.header;
+        const std::vector<docx::Ch>* footer = &furn.footer;
+        if (firstInSection && furn.titlePg && !furn.headerFirst.empty())
+            header = &furn.headerFirst;
+        else if (even && furn.evenAndOdd && !furn.headerEven.empty())
+            header = &furn.headerEven;
+        if (firstInSection && furn.titlePg && !furn.footerFirst.empty())
+            footer = &furn.footerFirst;
+        else if (even && furn.evenAndOdd && !furn.footerEven.empty())
+            footer = &furn.footerEven;
         const float furnLineH = LineHeightFor(bodySize * 0.72f);
         if (!header->empty())
             EmitFurniture(page.furniture, *header, marginX,

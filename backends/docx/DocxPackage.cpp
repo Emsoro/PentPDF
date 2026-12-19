@@ -171,8 +171,13 @@ pugi::xml_node DocxPackage::Xml(const std::string& part) {
     auto doc = std::make_unique<pugi::xml_document>();
     // parse_default deliberately excludes parse_ecl (external entities), so a
     // malicious DOCTYPE cannot pull in outside files.
+    // parse_default drops whitespace-only text nodes, which silently removes
+    // runs such as <w:t xml:space="preserve">\t</w:t> in headers and
+    // <w:t> </w:t> between words. Keep them: the body/style code decides what
+    // whitespace is meaningful.
     const pugi::xml_parse_result result = doc->load_buffer(
-        bytes->data(), bytes->size(), pugi::parse_default, pugi::encoding_auto);
+        bytes->data(), bytes->size(),
+        pugi::parse_default | pugi::parse_ws_pcdata, pugi::encoding_auto);
     if (!result) return pugi::xml_node();
     pugi::xml_node root = doc->first_child();
     if (!root || !XmlWithinLimits(root)) {

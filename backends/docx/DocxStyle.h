@@ -13,9 +13,12 @@
 namespace pent {
 namespace docx {
 
-// 11pt Word text maps to the EPUB backend's 16.5 DIP reading size.
-constexpr float kDipPerPt = 16.5f / 11.0f;
-constexpr float kBodySizeDip = 16.5f;
+// DOCX uses the normal 96-DPI typographic scale (1pt = 96/72 DIP), which is
+// also what ReadPageSetup uses for page size and margins. Using a separate
+// reading-size scale here made text 12.5% larger relative to the page than in
+// Word, so paragraphs wrapped earlier and paginated too long.
+constexpr float kDipPerPt = 96.0f / 72.0f;
+constexpr float kBodySizeDip = 11.0f * kDipPerPt;
 
 inline float TwipsToDip(int twips) { return static_cast<float>(twips) / 20.0f * kDipPerPt; }
 inline float HalfPointsToDip(int halfPoints) {
