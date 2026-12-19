@@ -80,8 +80,24 @@ struct Selection {
     int end = -1;          // exclusive char index
     std::vector<wui::Rect> quads;
     std::wstring text;
+    // Spreadsheet cell selection. The range is inclusive and uses 0-based
+    // sheet row/column indices; `gridPinned` means the cells are in the
+    // frozen header overlay rather than the scrolling page body.
+    bool grid = false;
+    bool gridPinned = false;
+    int gridRow1 = -1;
+    int gridCol1 = -1;
+    int gridRow2 = -1;
+    int gridCol2 = -1;
     bool Empty() const { return page <= 0 || start < 0 || end <= start; }
-    void Clear() { page = 0; start = end = -1; quads.clear(); text.clear(); }
+    void Clear() {
+        page = 0;
+        start = end = -1;
+        quads.clear();
+        text.clear();
+        grid = gridPinned = false;
+        gridRow1 = gridCol1 = gridRow2 = gridCol2 = -1;
+    }
 };
 
 struct SearchHit {
@@ -192,6 +208,9 @@ public:
     virtual int GridColumnBoundaryAt(int, const wui::Point&) const { return -1; }
     virtual bool SetGridColumnWidth(int, float) { return false; }
     virtual bool AutoFitGridColumn(int) { return false; }
+    virtual bool GridCellAt(int, const wui::Point&, int&, int&) const { return false; }
+    virtual std::vector<wui::Rect> GridSelectionRects(int, int, int, int, int) const { return {}; }
+    virtual std::wstring GridSelectionText(int, int, int, int, int) const { return {}; }
     virtual bool SetGridFrozenRows(int) { return false; }
     virtual bool SetGridFrozenColumns(int) { return false; }
     virtual bool SetGridFilter(int, const std::wstring&) { return false; }

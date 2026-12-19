@@ -893,6 +893,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     xd->AutoFitGridColumn(1) &&
                                     xd->GridColumnWidth(1) > 0.0f &&
                                     std::fabs(xd->GridColumnWidth(1) - colW1) > 0.5f;
+                                int cellRow = -1, cellCol = -1;
+                                bool cellHit = false;
+                                if (xpage) {
+                                    for (const auto& sp : xpage->spans) {
+                                        if (sp.index < 0 || sp.text.empty()) continue;
+                                        const wui::Point center{sp.rect.x + sp.rect.w * 0.5f,
+                                                                sp.rect.y + sp.rect.h * 0.5f};
+                                        if (xd->GridCellAt(1, center, cellRow, cellCol)) {
+                                            cellHit = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                const bool cellSelection =
+                                    cellHit &&
+                                    !xd->GridSelectionRects(1, cellRow, cellCol,
+                                                            cellRow, cellCol).empty() &&
+                                    !xd->GridSelectionText(1, cellRow, cellCol,
+                                                           cellRow, cellCol).empty();
                                 const auto crossHits = xd->SearchAll(L"第二张表");
                                 const bool crossSearch =
                                     !crossHits.empty() && crossHits.front().sheet == 1 &&
@@ -935,6 +954,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L", xlsxSheetSelect=" + std::to_wstring(sheetSelect) +
                                     L", xlsxColResize=" + std::to_wstring(colResize) +
                                     L", xlsxColAutoFit=" + std::to_wstring(colAutoFit) +
+                                    L", xlsxCellSelect=" + std::to_wstring(cellSelection) +
                                     L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0) +
                                     L", xlsxSearchCross=" + std::to_wstring(crossSearch) +
                                     L"/" + std::to_wstring(crossHits.size()) +

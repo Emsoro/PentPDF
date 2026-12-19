@@ -1214,7 +1214,8 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
     }
 
     if (book && !book->selection.Empty()) {
-        const PageBox* box = BoxFor(book->selection.page);
+        const PageBox* box = (book->selection.grid && book->selection.gridPinned)
+            ? ChromeBox() : BoxFor(book->selection.page);
         if (box) {
             const wui::Color sel = wui::ResolveColor(wui::Color{0, 0, 0, 0.32f, wui::Token::Selection}, palette);
             for (const auto& q : book->selection.quads) {
@@ -1270,6 +1271,26 @@ void DocumentView::UpdateSelection(const PageBox& box, int anchor, int caret) {
     book->selection.end = end;
     book->selection.quads = book->doc->QuadsForRange(box.page, start, end);
     book->selection.text = book->doc->TextForRange(box.page, start, end);
+}
+
+void DocumentView::UpdateGridSelection(const PageBox& box, int anchorRow, int anchorCol,
+                                       int row, int col, bool pinned) {
+    auto book = CurrentBook();
+    if (!book || !book->doc) return;
+    auto& sel = book->selection;
+    sel.page = box.page;
+    sel.start = 0;
+    sel.end = 1;
+    sel.grid = true;
+    sel.gridPinned = pinned;
+    sel.gridRow1 = std::min(anchorRow, row);
+    sel.gridRow2 = std::max(anchorRow, row);
+    sel.gridCol1 = std::min(anchorCol, col);
+    sel.gridCol2 = std::max(anchorCol, col);
+    sel.quads = book->doc->GridSelectionRects(box.page, sel.gridRow1, sel.gridCol1,
+                                              sel.gridRow2, sel.gridCol2);
+    sel.text = book->doc->GridSelectionText(box.page, sel.gridRow1, sel.gridCol1,
+                                            sel.gridRow2, sel.gridCol2);
 }
 
 void DocumentView::PublishSelection() {
@@ -1503,6 +1524,18 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
                     ShowFilterMenu(local, col);
                     return;
                 }
+                int cellRow = 0, cellCol = 0;
+                if (book->doc->GridCellAt(chrome->page, pt, cellRow, cellCol)) {
+                    dragging_ = true;
+                    gridDragging_ = true;
+                    gridDragPinned_ = true;
+                    gridAnchorRow_ = cellRow;
+                    gridAnchorCol_ = cellCol;
+                    dragPage_ = chrome->page;
+                    UpdateGridSelection(*chrome, cellRow, cellCol, cellRow, cellCol, true);
+                    Invalidate(wui::AffectsRender);
+                    return;
+                }
             }
         }
         for (const auto& box : boxes_) {
@@ -1546,6 +1579,20 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
         auto book = CurrentBook();
         if (!book || !book->doc) return;
         const wui::Point pt = ToPagePoint(local, box);
+        if (book->doc->IsGrid()) {
+            int cellRow = 0, cellCol = 0;
+            if (book->doc->GridCellAt(box.page, pt, cellRow, cellCol)) {
+                dragging_ = true;
+                gridDragging_ = true;
+                gridDragPinned_ = false;
+                gridAnchorRow_ = cellRow;
+                gridAnchorCol_ = cellCol;
+                dragPage_ = box.page;
+                UpdateGridSelection(box, cellRow, cellCol, cellRow, cellCol, false);
+                Invalidate(wui::AffectsRender);
+            }
+            return;
+        }
         const int index = book->doc->HitTestChar(box.page, pt);
         if (index >= 0) {
             dragging_ = true;
@@ -1622,6 +1669,31 @@ void DocumentView::OnPointerMove(const wui::Point& local) {
     if (!dragging_) return;
     auto book = CurrentBook();
     if (!book || !book->doc) return;
+    if (gridDragging_) {
+        const bool pinned = gridDragPinned_;
+        const PageBox* chrome = pinned ? ChromeBox() : nullptr;
+        if (pinned) {
+            if (!chrome || !chrome->rect.Contains(local)) return;
+            const wui::Point pt = ToPagePoint(local, *chrome);
+            int row = 0, col = 0;
+            if (book->doc->GridCellAt(chrome->page, pt, row, col)) {
+                UpdateGridSelection(*chrome, gridAnchorRow_, gridAnchorCol_,
+                                    row, col, true);
+                Invalidate(wui::AffectsRender);
+            }
+            return;
+        }
+        const PageBox* box = BoxFor(dragPage_);
+        if (!box) return;
+        const wui::Point pt = ToPagePoint(local, *box);
+        int row = 0, col = 0;
+        if (book->doc->GridCellAt(dragPage_, pt, row, col)) {
+            UpdateGridSelection(*box, gridAnchorRow_, gridAnchorCol_,
+                                row, col, false);
+            Invalidate(wui::AffectsRender);
+        }
+        return;
+    }
     const PageBox* box = BoxFor(dragPage_);
     if (!box) return;
     const wui::Point pt = ToPagePoint(local, *box);
@@ -1646,6 +1718,12 @@ void DocumentView::OnPointerUp(const wui::Point& local) {
     }
     if (!dragging_) return;
     dragging_ = false;
+    if (gridDragging_) {
+        gridDragging_ = false;
+        PublishSelection();
+        Invalidate(wui::AffectsRender);
+        return;
+    }
     const PageBox* box = BoxFor(dragPage_);
     if (box) UpdateSelection(*box, dragAnchor_, dragCaret_);
     PublishSelection();

@@ -86,6 +86,8 @@ private:
     void ShowHeaderMenu(const wui::Point& local, bool column, int index);
     void RefreshGrid(bool resetPage);
     void RefreshGridColumns();
+    void UpdateGridSelection(const PageBox& box, int anchorRow, int anchorCol,
+                             int row, int col, bool pinned);
 
     int slotBackground_ = -1;
     int slotBook_ = -1;
@@ -112,6 +114,10 @@ private:
     int publishedSeq_ = 0;
 
     bool dragging_ = false;
+    bool gridDragging_ = false;
+    bool gridDragPinned_ = false;
+    int gridAnchorRow_ = -1;
+    int gridAnchorCol_ = -1;
     bool panning_ = false;
     bool scrollbarDragging_ = false;
     float scrollbarGrab_ = 0.0f;

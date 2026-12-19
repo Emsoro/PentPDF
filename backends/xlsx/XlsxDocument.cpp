@@ -507,6 +507,148 @@ bool XlsxDocument::AutoFitGridColumn(int col) {
     return true;
 }
 
+bool XlsxDocument::GridCellAt(int page, const wui::Point& pagePoint,
+                              int& row, int& col) const {
+    SyncSheetState();
+    const XlsxSheet* sheet = Sheet();
+    if (!sheet || page < 1 || page > PageCount()) return false;
+    if (pagePoint.y < kXlsxColHeaderHeight || pagePoint.x < kXlsxRowHeaderWidth)
+        return false;
+    const int rowBegin = (page - 1) * rowsPerBand_;
+    const int scrollStart = ScrollStart();
+    const int rowEnd = std::min(rowBegin + rowsPerBand_,
+                                static_cast<int>(visibleRows_.size()) - scrollStart);
+    const auto rowHeightOf = [&](int r) {
+        const float h = sheet->RowHeight(r);
+        return h > 0.5f ? h : rowHeight_;
+    };
+    float y = kXlsxColHeaderHeight;
+    int hitRow = -1;
+    for (int fr = 0; fr < frozenRows_; ++fr) {
+        const float rh = rowHeightOf(fr);
+        if (pagePoint.y >= y && pagePoint.y < y + rh) {
+            hitRow = fr;
+            break;
+        }
+        y += rh;
+    }
+    if (hitRow < 0) {
+        for (int vr = rowBegin; vr < rowEnd; ++vr) {
+            const int r = visibleRows_[static_cast<size_t>(scrollStart + vr)];
+            const float rh = rowHeightOf(r);
+            if (pagePoint.y >= y && pagePoint.y < y + rh) {
+                hitRow = r;
+                break;
+            }
+            y += rh;
+        }
+    }
+    if (hitRow < 0) return false;
+
+    float frozenW = 0.0f;
+    for (int c = 0; c < frozenCols_ && c < sheet->MaxCol(); ++c)
+        frozenW += sheet->ColWidth(c);
+    const float leftEdge = kXlsxRowHeaderWidth;
+    float layoutX = 0.0f;
+    for (int c = 0; c < sheet->MaxCol(); ++c) {
+        const float width = sheet->ColWidth(c);
+        if (width <= 0.0f) continue;
+        const float drawX = c < frozenCols_
+            ? leftEdge + layoutX
+            : leftEdge + frozenW + (layoutX - frozenW) - gridX_;
+        if (pagePoint.x >= drawX && pagePoint.x < drawX + width) {
+            row = hitRow;
+            col = c;
+            return true;
+        }
+        layoutX += width;
+    }
+    return false;
+}
+
+std::vector<wui::Rect> XlsxDocument::GridSelectionRects(
+        int page, int row1, int col1, int row2, int col2) const {
+    std::vector<wui::Rect> out;
+    SyncSheetState();
+    const XlsxSheet* sheet = Sheet();
+    if (!sheet || page < 1 || page > PageCount()) return out;
+    if (row1 > row2) std::swap(row1, row2);
+    if (col1 > col2) std::swap(col1, col2);
+    if (row1 < 0) row1 = 0;
+    if (col1 < 0) col1 = 0;
+
+    struct ColPos { int col; float x; float width; };
+    std::vector<ColPos> cols;
+    const float leftEdge = kXlsxRowHeaderWidth;
+    float frozenW = 0.0f;
+    for (int c = 0; c < frozenCols_ && c < sheet->MaxCol(); ++c)
+        frozenW += sheet->ColWidth(c);
+    float layoutX = 0.0f;
+    for (int c = 0; c < sheet->MaxCol(); ++c) {
+        const float width = sheet->ColWidth(c);
+        if (width <= 0.0f) continue;
+        const float drawX = c < frozenCols_
+            ? leftEdge + layoutX
+            : leftEdge + frozenW + (layoutX - frozenW) - gridX_;
+        if (c >= col1 && c <= col2) cols.push_back({c, drawX, width});
+        layoutX += width;
+    }
+    if (cols.empty()) return out;
+
+    const int rowBegin = (page - 1) * rowsPerBand_;
+    const int scrollStart = ScrollStart();
+    const int rowEnd = std::min(rowBegin + rowsPerBand_,
+                                static_cast<int>(visibleRows_.size()) - scrollStart);
+    float y = kXlsxColHeaderHeight;
+    auto addRow = [&](int row) {
+        const float rh = [&] {
+            const float h = sheet->RowHeight(row);
+            return h > 0.5f ? h : rowHeight_;
+        }();
+        if (row >= row1 && row <= row2) {
+            for (const auto& cp : cols)
+                out.push_back(wui::Rect{cp.x, y, cp.width, rh});
+        }
+        y += rh;
+    };
+    for (int fr = 0; fr < frozenRows_; ++fr) addRow(fr);
+    for (int vr = rowBegin; vr < rowEnd; ++vr)
+        addRow(visibleRows_[static_cast<size_t>(scrollStart + vr)]);
+    return out;
+}
+
+std::wstring XlsxDocument::GridSelectionText(
+        int, int row1, int col1, int row2, int col2) const {
+    SyncSheetState();
+    const XlsxSheet* sheet = Sheet();
+    if (!sheet) return {};
+    if (row1 > row2) std::swap(row1, row2);
+    if (col1 > col2) std::swap(col1, col2);
+    if (row1 < 0) row1 = 0;
+    if (col1 < 0) col1 = 0;
+    row2 = std::min(row2, sheet->MaxRow());
+    col2 = std::min(col2, sheet->MaxCol() - 1);
+    if (row1 > row2 || col1 > col2) return {};
+    const long long cells = static_cast<long long>(row2 - row1 + 1) *
+                            static_cast<long long>(col2 - col1 + 1);
+    if (cells > 200000) return {};
+
+    xlsx::FormulaEvaluator evaluator(*sheet);
+    std::wstring out;
+    for (int r = row1; r <= row2; ++r) {
+        for (int c = col1; c <= col2; ++c) {
+            if (c > col1) out += L'\t';
+            const xlsx::XlsxCell* found = sheet->FindCell(r, c);
+            if (!found) continue;
+            xlsx::XlsxCell cell = *found;
+            if (!cell.hasCachedValue && !cell.formula.empty()) evaluator.Resolve(cell);
+            out += styles_.Format(cell, pkg_.Date1904());
+        }
+        if (r < row2) out += L'\n';
+    }
+    return out;
+}
+
 bool XlsxDocument::SetGridFrozenRows(int rows) {
     XlsxSheet* sheet = Sheet();
     if (!sheet) return false;

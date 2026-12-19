@@ -71,6 +71,11 @@ public:
     int GridColumnBoundaryAt(int page, const wui::Point& pagePoint) const override;
     bool SetGridColumnWidth(int col, float width) override;
     bool AutoFitGridColumn(int col) override;
+    bool GridCellAt(int page, const wui::Point& pagePoint, int& row, int& col) const override;
+    std::vector<wui::Rect> GridSelectionRects(int page, int row1, int col1,
+                                              int row2, int col2) const override;
+    std::wstring GridSelectionText(int page, int row1, int col1,
+                                   int row2, int col2) const override;
     bool SetGridFrozenRows(int rows) override;
     bool SetGridFrozenColumns(int cols) override;
     bool SetGridFilter(int col, const std::wstring& value) override;
