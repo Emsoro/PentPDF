@@ -1045,6 +1045,13 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                 }
                 auto paintRules = [&](const std::vector<wui::Rect>& rules) {
                     for (const auto& rule : rules) {
+                        // Each grid page carries the 2-DIP frozen-row divider.
+                        // In continuous mode that divider lands on every page
+                        // seam, where it doubled the normal 1-DIP gridline and
+                        // looked like one thick row every rowsPerBand rows.
+                        // The pinned chrome overlay already draws the divider;
+                        // page-local copies are redundant for non-chrome boxes.
+                        if (gridDoc && !box.chrome && Mode() == 2 && rule.h >= 1.5f) continue;
                         ctx.FillRect(wui::Rect{dest.x + rule.x * scale, dest.y + rule.y * scale,
                                                std::max(1.0f, rule.w * scale),
                                                std::max(1.0f, rule.h * scale)},

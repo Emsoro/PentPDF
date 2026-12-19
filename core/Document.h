@@ -164,6 +164,10 @@ public:
     // Used by the view before laying out a reflowable document: rebuild the flow
     // for this content area (DIP) and type scale (1.0 = the reader's 100%).
     virtual void SetViewport(float, float, float) {}
+    // Background work (for example a large XLSX index) can change the visible
+    // document while the UI is idle. The frame loop polls this on the UI thread
+    // and returns true when page count/content changed and a refresh is needed.
+    virtual bool PollBackground() { return false; }
     virtual TextAnchor AnchorAtPage(int) const { return {}; }
     virtual int PageAtAnchor(const TextAnchor&) const { return -1; }
     virtual int PageCount() const = 0;

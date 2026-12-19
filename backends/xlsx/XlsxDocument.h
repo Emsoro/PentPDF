@@ -60,6 +60,7 @@ public:
     bool UsedBackgroundIndex() const;
     bool IsIndexing() const;
     bool IndexFailed() const;
+    bool PollBackground() override;
     size_t CachedRowBlockCount() const;
     int GridColumnHeaderAt(int page, const wui::Point& pagePoint) const override;
     int GridRowHeaderAt(int page, const wui::Point& pagePoint) const override;

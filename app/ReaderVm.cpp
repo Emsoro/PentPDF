@@ -458,6 +458,18 @@ bool ReaderVm::PumpSearch() {
     return true;
 }
 
+bool ReaderVm::PumpBackground() {
+    bool changed = false;
+    for (const auto& state : states_) {
+        if (state && state->book && state->book->doc &&
+            state->book->doc->PollBackground()) {
+            changed = true;
+        }
+    }
+    if (changed) RefreshStatus();
+    return changed;
+}
+
 void ReaderVm::RunSearch() {
     auto book = CurrentBook();
     const std::wstring needle = SearchText.Get();

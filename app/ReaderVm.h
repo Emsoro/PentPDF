@@ -56,6 +56,7 @@ public:
     void RunSearch();
     void CommitSearch();
     bool PumpSearch();
+    bool PumpBackground();
     void NextSearchHit();
     void PrevSearchHit();
     void RefreshSearchMarks();

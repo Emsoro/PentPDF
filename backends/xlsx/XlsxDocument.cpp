@@ -335,6 +335,14 @@ void XlsxDocument::SyncSheetState() const {
     cachedSheet_ = active_;
 }
 
+bool XlsxDocument::PollBackground() {
+    XlsxSheet* sheet = const_cast<XlsxSheet*>(Sheet());
+    if (!sheet) return false;
+    const uint64_t revision = sheet->Revision();
+    SyncSheetState();
+    return sheet->Revision() != revision;
+}
+
 void XlsxDocument::SetViewport(float w, float h, float) {
     SyncSheetState();
     const float nw = w >= 2.0f ? w : viewportW_;

@@ -84,6 +84,24 @@ bool BoolAttr(const std::string& value) {
     return value == "1" || value == "true";
 }
 
+// The background indexer finishes away from the UI thread. Mark the process's
+// main window paint-dirty so the view consumes the completed index even when
+// the user has stopped interacting with the scrollbar.
+void WakeMainWindow() {
+    EnumWindows([](HWND hwnd, LPARAM) -> BOOL {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd) &&
+            GetWindow(hwnd, GW_OWNER) == nullptr) {
+            // Schedule a frame tick rather than a raw paint: onFrame polls the
+            // completed index and republishes page-count bindings first.
+            PostMessageW(hwnd, WM_APP + 0x51, 0, 0);
+            return FALSE;
+        }
+        return TRUE;
+    }, 0);
+}
+
 } // namespace
 
 XlsxSheet::XlsxSheet() = default;
@@ -542,10 +560,13 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out, bool complete)
     // way to row 1,048,576 (or formatting-only columns). Once the complete
     // index is known, trim the virtual page range to cells and merges that
     // actually exist instead of showing thousands of blank pages.
-    if (complete) {
-        maxRow_ = usedMaxRow;
-        maxCol_ = usedMaxCol;
-    }
+    // Always size the visible page range from cells actually present in this
+    // pass. For the initial prefix that is only the first ~256 rows; otherwise
+    // the view advertises thousands of pages that have not been indexed yet and
+    // they look blank until the background pass finishes.
+    (void)complete;
+    maxRow_ = usedMaxRow;
+    maxCol_ = usedMaxCol;
 }
 
 // Background indexer for large worksheets: inflate the part to a temporary
@@ -635,6 +656,7 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
                 indexDone_.store(true);
                 stateCv_.notify_all();
             }
+            WakeMainWindow();
             return;
         }
         if (mapping) CloseHandle(mapping);
@@ -652,6 +674,7 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
         indexDone_.store(true);
     }
     stateCv_.notify_all();
+    WakeMainWindow();
 }
 
 bool XlsxSheet::ReadXmlRange(uint64_t begin, uint64_t end, std::string& out) const {

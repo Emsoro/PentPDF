@@ -1436,6 +1436,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     options.onFrame = [](float) -> bool {
         bool changed = PumpPendingFiles();
         if (g_vm && g_vm->PumpSearch()) changed = true;
+        if (g_vm && g_vm->PumpBackground()) changed = true;
         if (g_vm && g_vm->PollAboutUpdate()) changed = true;
         return changed;
     };
