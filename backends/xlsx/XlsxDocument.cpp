@@ -56,6 +56,41 @@ double CfvoValue(const xlsx::CondRule& rule, size_t index,
     return raw;
 }
 
+bool ContainsCjk(const std::wstring& text) {
+    for (wchar_t c : text) {
+        if ((c >= 0x2E80 && c <= 0x9FFF) ||   // radicals, kana, CJK ideographs
+            (c >= 0xF900 && c <= 0xFAFF) ||   // compatibility ideographs
+            (c >= 0xFF00 && c <= 0xFFEF))     // full-width forms
+            return true;
+    }
+    return false;
+}
+
+bool HasNonAscii(const std::wstring& text) {
+    for (wchar_t c : text)
+        if (c > 0x7F) return true;
+    return false;
+}
+
+// Office files commonly use Calibri/Arial for the Latin text even when the same
+// run contains CJK characters. Route those runs through a CJK family so
+// DirectWrite does not have to guess (and so measurement matches painting).
+std::wstring ResolveFamily(const std::wstring& family, const std::wstring& text) {
+    if (!ContainsCjk(text)) return family;
+    if (family.empty()) return L"Microsoft YaHei";
+    static const wchar_t* kCjkFamilies[] = {
+        L"microsoft yahei", L"微软雅黑", L"simsun", L"宋体", L"simhei", L"黑体",
+        L"nsimsun", L"新宋体", L"dengxian", L"等线", L"fangsong", L"仿宋",
+        L"kaiti", L"楷体", L"noto sans cjk sc", L"source han sans", L"sarasa gothic",
+        L"microsoft jhenghei", L"malgun gothic", L"meiryo", L"yu gothic", L"ms gothic",
+    };
+    const std::wstring folded = Fold(family);
+    for (const wchar_t* known : kCjkFamilies)
+        if (folded == known) return family;
+    if (!HasNonAscii(family)) return L"Microsoft YaHei";
+    return family; // a user-specified localized font name
+}
+
 } // namespace
 
 bool XlsxDocument::Open(const std::wstring& path, std::wstring& error) {
@@ -298,10 +333,25 @@ int XlsxDocument::PageForRow(int row) const {
                       1, PageCount());
 }
 
+float XlsxDocument::PageHeight(const XlsxSheet& sheet, int page) const {
+    float height = 0.0f;
+    const auto addRow = [&](int row) {
+        const float rh = sheet.RowHeight(row);
+        height += rh > 0.5f ? rh : rowHeight_;
+    };
+    for (int fr = 0; fr < frozenRows_; ++fr) addRow(fr);
+    const int rowBegin = (page - 1) * rowsPerBand_;
+    const int rowEnd = std::min<int>(rowBegin + rowsPerBand_,
+                                     static_cast<int>(visibleRows_.size()));
+    for (int vr = rowBegin; vr < rowEnd; ++vr) addRow(visibleRows_[static_cast<size_t>(vr)]);
+    return std::max(height, rowHeight_);
+}
+
 wui::Size XlsxDocument::PageSize(int page, float scale) const {
     SyncSheetState();
-    if (page < 1 || page > PageCount()) return {};
-    return {GridWidth(scale), rowHeight_ * static_cast<float>(rowsPerPage_) * scale};
+    const XlsxSheet* sheet = Sheet();
+    if (!sheet || page < 1 || page > PageCount()) return {};
+    return {GridWidth(scale), PageHeight(*sheet, page) * scale};
 }
 
 std::vector<std::shared_ptr<OutlineNode>> XlsxDocument::Outline() const { return outline_; }
@@ -482,7 +532,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     auto result = std::make_shared<Page>();
     result->flow = true;
     result->w = GridWidth(1.0f);
-    result->h = rowHeight_ * static_cast<float>(rowsPerPage_);
+    result->h = PageHeight(*sheet, page);
 
     const int rowBegin = (page - 1) * rowsPerBand_;
     const int rowEnd = std::min<int>(rowBegin + rowsPerBand_, static_cast<int>(visibleRows_.size()));
@@ -491,19 +541,30 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     for (int c = 0; c < frozenCols_ && c < sheet->MaxCol(); ++c)
         frozenW += sheet->ColWidth(c);
     const bool showFilterArrow = sheet->HasAutoFilter() && sheet->FilterHeaderRow() >= 0;
+    const auto rowHeightOf = [&](int row) {
+        const float h = sheet->RowHeight(row);
+        return h > 0.5f ? h : rowHeight_;
+    };
 
     int cursor = 0;
-    auto emitCell = [&](int row, float y, int col, float drawX, float width) {
+    auto emitCell = [&](int row, float y, int col, float drawX, float width, float rh) {
         const xlsx::XlsxCell* cell = sheet->FindCell(row, col);
         const xlsx::MergeRange* merge = sheet->MergeFor(row, col);
         bool covered = false;
         if (merge && (merge->r1 != row || merge->c1 != col)) covered = true;
 
-        wui::Rect rect{drawX, y, width, rowHeight_};
+        wui::Rect rect{drawX, y, width, rh};
         if (merge && !covered) {
             float mw = 0;
             for (int c = merge->c1; c <= merge->c2; ++c) mw += sheet->ColWidth(c);
             rect.w = mw;
+            if (merge->r2 > row) {
+                float mh = 0;
+                for (int rr = row; rr <= merge->r2; ++rr)
+                    if (!sheet->RowHidden(rr)) mh += rowHeightOf(rr);
+                rect.h = std::max(rect.h, mh);
+            }
+            rect.h = std::min(rect.h, std::max(rh, result->h - y));
         }
 
         if (cell && !covered) {
@@ -511,16 +572,17 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             ApplyConditional(*sheet, style, cell, row, col);
             std::wstring text = styles_.Format(*cell, pkg_.Date1904());
 
+            const std::wstring family = ResolveFamily(style.family, text);
             const float tw = Measure(text, style.size, style.bold ? 700 : 400,
-                                     style.family, style.italic);
+                                     family, style.italic);
             const float pad = 2.0f;
             float tx = rect.x + pad;
             if (style.hAlign == 1) tx = rect.x + std::max(pad, (rect.w - tw) * 0.5f);
             else if (style.hAlign == 2) tx = rect.x + std::max(pad, rect.w - tw - pad);
             const float lineH = style.size * 1.3f;
-            float ty = rect.y + std::max(1.0f, (rowHeight_ - lineH) * 0.5f);
+            float ty = rect.y + std::max(1.0f, (rect.h - lineH) * 0.5f);
             if (style.vAlign == 0) ty = rect.y + 1.0f;
-            else if (style.vAlign == 2) ty = rect.y + std::max(1.0f, rowHeight_ - lineH - 1.0f);
+            else if (style.vAlign == 2) ty = rect.y + std::max(1.0f, rect.h - lineH - 1.0f);
 
             TextSpan span;
             span.index = cursor;
@@ -530,7 +592,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             span.weight = style.bold ? 700 : 400;
             span.color = style.color;
             span.paint = true;
-            span.family = style.family;
+            span.family = family;
             span.italic = style.italic;
             span.underline = style.underline;
             span.strike = style.strike;
@@ -553,7 +615,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             TextSpan arrow;
             arrow.index = -1;
             arrow.rect = wui::Rect{drawX + width - 12.0f, y + 1.0f, 10.0f,
-                                   std::max(8.0f, rowHeight_ - 2.0f)};
+                                   std::max(8.0f, rh - 2.0f)};
             arrow.text = L"\u25BE";
             arrow.fontSize = 8.0f;
             arrow.color = 0xFF44546Au;
@@ -562,7 +624,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         }
     };
 
-    auto renderRow = [&](int row, float y) {
+    auto renderRow = [&](int row, float y, float rh) {
         float x = 0;
         for (int col = 0; col < sheet->MaxCol(); ++col) {
             const float width = sheet->ColWidth(col);
@@ -576,22 +638,30 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
                 x += width;
                 continue;
             }
-            emitCell(row, y, col, drawX, width);
+            emitCell(row, y, col, drawX, width, rh);
             x += width;
         }
     };
 
     // Frozen rows repeat at the top of every virtual page (a per-page overlay),
     // so they stay visible while other rows scroll.
-    for (int fr = 0; fr < frozenRows_; ++fr)
-        renderRow(fr, static_cast<float>(fr) * rowHeight_);
-    for (int vr = rowBegin; vr < rowEnd; ++vr)
-        renderRow(visibleRows_[static_cast<size_t>(vr)],
-                  static_cast<float>(frozenRows_ + vr - rowBegin) * rowHeight_);
+    float y = 0.0f;
+    for (int fr = 0; fr < frozenRows_; ++fr) {
+        const float rh = rowHeightOf(fr);
+        renderRow(fr, y, rh);
+        y += rh;
+    }
+    const float frozenH = y;
+    for (int vr = rowBegin; vr < rowEnd; ++vr) {
+        const int row = visibleRows_[static_cast<size_t>(vr)];
+        const float rh = rowHeightOf(row);
+        renderRow(row, y, rh);
+        y += rh;
+    }
 
     // Freeze dividers drawn above the grid.
     if (frozenRows_ > 0)
-        result->rules.push_back(wui::Rect{0, frozenRows_ * rowHeight_, viewW, 2.0f});
+        result->rules.push_back(wui::Rect{0, frozenH, viewW, 2.0f});
     if (frozenCols_ > 0)
         result->rules.push_back(wui::Rect{frozenW, 0, 2.0f, result->h});
 

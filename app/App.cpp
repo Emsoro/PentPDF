@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <cstdio>
 #include <functional>
@@ -845,12 +846,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             if (xd) {
                                 const auto xpage = xbook->doc->RenderPage(1, 1.0f, 1.0f);
                                 size_t painted = 0, filled = 0;
-                                bool styled = false;
+                                bool styled = false, cjkFamily = false;
                                 if (xpage) {
                                     for (const auto& s : xpage->spans) {
                                         if (s.paint) ++painted;
                                         if (s.background) ++filled;
                                         if (s.weight >= 700 || s.italic || s.underline) styled = true;
+                                        if (s.index >= 0 && s.family == L"Microsoft YaHei")
+                                            cjkFamily = true;
                                     }
                                 }
                                 const std::wstring xtext = xbook->doc->TextForRange(1, 0, 128);
@@ -865,6 +868,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L" spans=" + std::to_wstring(painted) +
                                     L" flow=" + std::to_wstring(xpage && xpage->flow) +
                                     L", xlsxStyles=" + std::to_wstring(styled && filled > 0) +
+                                    L", xlsxRowHeight=" + std::to_wstring(
+                                        xpage && std::fabs(xpage->h - 99.0f) < 0.5f) +
+                                    L", xlsxCjk=" + std::to_wstring(cjkFamily) +
                                     L", xlsxFormula=" + std::to_wstring(
                                         xtext.find(L"42") != std::wstring::npos) +
                                     L", xlsxMerge=" + std::to_wstring(xd->HasMerge()) +
