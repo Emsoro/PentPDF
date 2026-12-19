@@ -15,6 +15,19 @@ namespace pent {
 namespace {
 
 constexpr size_t kMaxCachedPages = 16;
+constexpr float kXlsxRowHeaderWidth = 52.0f;
+constexpr float kXlsxColHeaderHeight = 24.0f;
+
+std::wstring ColumnName(int col) {
+    std::wstring out;
+    int n = col + 1;
+    while (n > 0) {
+        const int rem = (n - 1) % 26;
+        out.insert(out.begin(), static_cast<wchar_t>(L'A' + rem));
+        n = (n - 1) / 26;
+    }
+    return out;
+}
 
 std::wstring Fold(const std::wstring& s) {
     std::wstring out;
@@ -265,7 +278,8 @@ void XlsxDocument::SetViewport(float w, float h, float) {
     const XlsxSheet* sheet = Sheet();
     float nhRow = sheet ? sheet->DefaultRowHeight() : 15.0f * xlsx::kXlsxPointToDip;
     if (nhRow <= 0.5f) nhRow = 15.0f * xlsx::kXlsxPointToDip;
-    const int nPer = std::max(1, static_cast<int>(std::floor(nh / nhRow)));
+    const float usableH = std::max(nhRow, nh - kXlsxColHeaderHeight);
+    const int nPer = std::max(1, static_cast<int>(std::floor(usableH / nhRow)));
     const int nFrozenRows = sheet ? std::clamp(sheet->Freeze().ySplit, 0, nPer - 1) : 0;
     const int nFrozenCols = sheet ? std::max(0, sheet->Freeze().xSplit) : 0;
     const int nBand = std::max(1, nPer - nFrozenRows);
@@ -286,8 +300,9 @@ void XlsxDocument::SetViewport(float w, float h, float) {
     pageStamp_ = 0;
 }
 
-void XlsxDocument::SetGridOffset(float x, float) {
-    const float limit = std::max(0.0f, GridWidth(1.0f) - viewportW_);
+void XlsxDocument::SetGridOffset(float x, float scale) {
+    const float limit = std::max(0.0f,
+        GridWidth(1.0f) - viewportW_ / std::max(0.1f, scale));
     const float clamped = std::clamp(x, 0.0f, limit);
     if (std::fabs(clamped - gridX_) < 0.5f) return;
     gridX_ = clamped;
@@ -303,7 +318,7 @@ float XlsxDocument::GridWidth(float scale) const {
     if (!sheet) return 0;
     double total = 0;
     for (int c = 0; c < sheet->MaxCol(); ++c) total += sheet->ColWidth(c);
-    return static_cast<float>(total) * scale;
+    return static_cast<float>(total + kXlsxRowHeaderWidth) * scale;
 }
 
 TextAnchor XlsxDocument::AnchorAtPage(int page) const {
@@ -370,7 +385,8 @@ wui::Size XlsxDocument::PageSize(int page, float scale) const {
     SyncSheetState();
     const XlsxSheet* sheet = Sheet();
     if (!sheet || page < 1 || page > PageCount()) return {};
-    return {GridWidth(scale), PageHeight(*sheet, page) * scale};
+    return {GridWidth(scale),
+            (PageHeight(*sheet, page) + kXlsxColHeaderHeight) * scale};
 }
 
 std::vector<std::shared_ptr<OutlineNode>> XlsxDocument::Outline() const { return outline_; }
@@ -551,7 +567,25 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     auto result = std::make_shared<Page>();
     result->flow = true;
     result->w = GridWidth(1.0f);
-    result->h = PageHeight(*sheet, page);
+    result->h = PageHeight(*sheet, page) + kXlsxColHeaderHeight;
+
+    // Excel-like sheet furniture: a fixed row-number gutter and a column-letter
+    // band. They are page boxes so the grid content is always clipped around
+    // them and they stay put while the data area scrolls.
+    {
+        PageBox columnBand;
+        columnBand.rect = wui::Rect{0.0f, 0.0f, result->w, kXlsxColHeaderHeight};
+        columnBand.fill = 0xFFF1F3F5u;
+        columnBand.border = 0xFFC4CAD3u;
+        columnBand.borderWidth = 1.0f;
+        result->boxes.push_back(columnBand);
+        PageBox rowBand;
+        rowBand.rect = wui::Rect{0.0f, 0.0f, kXlsxRowHeaderWidth, result->h};
+        rowBand.fill = 0xFFF1F3F5u;
+        rowBand.border = 0xFFC4CAD3u;
+        rowBand.borderWidth = 1.0f;
+        result->boxes.push_back(rowBand);
+    }
 
     const int rowBegin = (page - 1) * rowsPerBand_;
     const int scrollStart = ScrollStart();
@@ -567,6 +601,55 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         const float h = sheet->RowHeight(row);
         return h > 0.5f ? h : rowHeight_;
     };
+
+    struct VisibleColumn {
+        int col = 0;
+        float x = 0.0f;
+        float width = 0.0f;
+    };
+    std::vector<VisibleColumn> visibleCols;
+    {
+        float layoutX = 0.0f;
+        const float leftEdge = kXlsxRowHeaderWidth;
+        for (int col = 0; col < sheet->MaxCol(); ++col) {
+            const float width = sheet->ColWidth(col);
+            if (width <= 0.0f) continue;
+            const float drawX = col < frozenCols_
+                ? leftEdge + layoutX
+                : leftEdge + frozenW + (layoutX - frozenW) - gridX_;
+            if (drawX + width > leftEdge && drawX < viewW)
+                visibleCols.push_back({col, drawX, width});
+            layoutX += width;
+        }
+    }
+
+    // Column letters, positioned exactly like their data columns so frozen
+    // columns stay anchored and the rest follow the horizontal scroll.
+    const float headerFont = 10.5f;
+    const float headerLine = headerFont * 1.3f;
+    for (const auto& vc : visibleCols) {
+        result->rules.push_back(wui::Rect{vc.x + vc.width - 1.0f, 0.0f, 1.0f,
+                                          kXlsxColHeaderHeight});
+        const std::wstring label = ColumnName(vc.col);
+        const float tw = Measure(label, headerFont, 400, L"Segoe UI", false);
+        float tx = vc.x + std::max(2.0f, (vc.width - tw) * 0.5f);
+        tx = std::max(tx, kXlsxRowHeaderWidth + 2.0f);
+        const float clipW = vc.x + vc.width - tx - 1.0f;
+        if (clipW <= 1.0f) continue;
+        TextSpan span;
+        span.index = -1;
+        span.rect = wui::Rect{tx, std::max(1.0f, (kXlsxColHeaderHeight - headerLine) * 0.5f),
+                              std::max(tw, 1.0f), headerLine};
+        span.text = label;
+        span.fontSize = headerFont;
+        span.weight = 400;
+        span.color = 0xFF333D4Au;
+        span.paint = true;
+        span.family = L"Segoe UI";
+        span.clipWidth = std::min(std::max(tw, 1.0f), clipW);
+        span.wrapText = false;
+        result->spans.push_back(std::move(span));
+    }
 
     int cursor = 0;
     auto emitCell = [&](int row, float y, int col, float drawX, float width, float rh) {
@@ -623,10 +706,36 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             float clipWidth = 0.0f;
             if (style.wrap) {
                 const float innerW = std::max(1.0f, rect.w - pad * 2.0f);
+                const float weight = style.bold ? 700.0f : 400.0f;
+                float lineCount = 0.0f;
+                size_t at = 0;
+                while (at <= text.size()) {
+                    const size_t next = text.find(L'\n', at);
+                    const size_t end = next == std::wstring::npos ? text.size() : next;
+                    if (end == at) {
+                        lineCount += 1.0f;
+                    } else {
+                        const std::wstring paragraph = text.substr(at, end - at);
+                        const float pw = Measure(paragraph, style.size,
+                                                 static_cast<int>(weight), family, style.italic);
+                        lineCount += std::max(1.0f, std::ceil((pw + 1.0f) / innerW));
+                    }
+                    if (next == std::wstring::npos) break;
+                    at = next + 1;
+                }
+                const float textH = std::max(lineH, lineCount * lineH);
+                float offset = 1.0f;
+                if (style.vAlign == 1 && rect.h > textH + 2.0f)
+                    offset = (rect.h - textH) * 0.5f;
+                else if (style.vAlign == 2 && rect.h > textH + 2.0f)
+                    offset = rect.h - textH - 1.0f;
                 spanX = rect.x + pad;
-                spanY = rect.y + 1.0f;
+                spanY = rect.y + std::max(1.0f, offset);
                 spanW = innerW;
-                spanH = std::max(lineH, rect.h - 2.0f);
+                // Keep the selection/highlight box around the wrapped text block,
+                // not the whole tall merged cell.
+                spanH = std::max(lineH,
+                    std::min(rect.h - 2.0f, textH + lineH * 0.5f));
                 clipWidth = innerW;
             } else {
                 // Let the alignment place the glyphs, but never past the cell's
@@ -658,12 +767,12 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             if (style.border[1]) result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
             if (style.border[2]) result->rules.push_back(wui::Rect{rect.Right() - 1.0f, rect.y, 1.0f, rect.h});
             if (style.border[3]) result->rules.push_back(wui::Rect{rect.x, rect.Bottom() - 1.0f, rect.w, 1.0f});
-        } else {
+        } else if (!covered) {
             result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
         }
 
         // AutoFilter dropdown marker on header cells (paint-only, not selectable).
-        if (showFilterArrow && row == sheet->FilterHeaderRow() &&
+        if (!covered && showFilterArrow && row == sheet->FilterHeaderRow() &&
             sheet->InFilterRange(row, col)) {
             TextSpan arrow;
             arrow.index = -1;
@@ -678,30 +787,38 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     };
 
     auto renderRow = [&](int row, float y, float rh) {
-        float x = 0;
-        for (int col = 0; col < sheet->MaxCol(); ++col) {
-            const float width = sheet->ColWidth(col);
-            if (width <= 0) continue;
-            float drawX = x;
-            if (col >= frozenCols_) {
-                // Only the non-frozen region scrolls horizontally.
-                drawX = frozenW + (x - frozenW) - gridX_;
-                if (drawX + width <= frozenW || drawX > viewW) { x += width; continue; }
-            } else if (drawX + width <= 0 || drawX > viewW) {
-                x += width;
-                continue;
-            }
-            emitCell(row, y, col, drawX, width, rh);
-            x += width;
-        }
+        for (const auto& vc : visibleCols)
+            emitCell(row, y, vc.col, vc.x, vc.width, rh);
+    };
+
+    auto addRowHeader = [&](int row, float y, float rh) {
+        const std::wstring label = std::to_wstring(row + 1);
+        const float tw = Measure(label, headerFont, 400, L"Segoe UI", false);
+        TextSpan span;
+        span.index = -1;
+        span.rect = wui::Rect{
+            std::max(2.0f, kXlsxRowHeaderWidth - tw - 5.0f),
+            y + std::max(1.0f, (rh - headerLine) * 0.5f),
+            std::max(tw, 1.0f), headerLine};
+        span.text = label;
+        span.fontSize = headerFont;
+        span.weight = 400;
+        span.color = 0xFF333D4Au;
+        span.paint = true;
+        span.family = L"Segoe UI";
+        span.clipWidth = std::max(1.0f, kXlsxRowHeaderWidth - 2.0f);
+        span.wrapText = false;
+        result->spans.push_back(std::move(span));
+        result->rules.push_back(wui::Rect{0.0f, y, kXlsxRowHeaderWidth, 1.0f});
     };
 
     // Frozen rows repeat at the top of every virtual page (a per-page overlay),
     // so they stay visible while other rows scroll.
-    float y = 0.0f;
+    float y = kXlsxColHeaderHeight;
     for (int fr = 0; fr < frozenRows_; ++fr) {
         const float rh = rowHeightOf(fr);
         renderRow(fr, y, rh);
+        addRowHeader(fr, y, rh);
         y += rh;
     }
     const float frozenH = y;
@@ -709,14 +826,18 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         const int row = visibleRows_[static_cast<size_t>(scrollStart + vr)];
         const float rh = rowHeightOf(row);
         renderRow(row, y, rh);
+        addRowHeader(row, y, rh);
         y += rh;
     }
+
+    result->rules.push_back(wui::Rect{0.0f, kXlsxColHeaderHeight - 1.0f, result->w, 1.0f});
+    result->rules.push_back(wui::Rect{kXlsxRowHeaderWidth - 1.0f, 0.0f, 1.0f, result->h});
 
     // Freeze dividers drawn above the grid.
     if (frozenRows_ > 0)
         result->rules.push_back(wui::Rect{0, frozenH, viewW, 2.0f});
     if (frozenCols_ > 0)
-        result->rules.push_back(wui::Rect{frozenW, 0, 2.0f, result->h});
+        result->rules.push_back(wui::Rect{kXlsxRowHeaderWidth + frozenW, 0, 2.0f, result->h});
 
     while (pageCache_.size() >= kMaxCachedPages) {
         auto victim = pageCache_.end();
@@ -759,6 +880,7 @@ std::vector<wui::Rect> XlsxDocument::QuadsForRange(int page, int start, int end)
     const auto p = RenderPage(page, 1.0f, 1.0f);
     if (!p || end <= start) return out;
     for (const auto& span : p->spans) {
+        if (span.index < 0) continue;
         const int a = std::max(span.index, start);
         const int b = std::min(span.index + static_cast<int>(span.text.size()), end);
         if (a >= b) continue;
@@ -773,6 +895,7 @@ std::wstring XlsxDocument::TextForRange(int page, int start, int end) {
     if (!p) return {};
     std::wstring out;
     for (const auto& span : p->spans) {
+        if (span.index < 0) continue;
         const int a = std::max(span.index, start);
         const int b = std::min(span.index + static_cast<int>(span.text.size()), end);
         if (a >= b) continue;

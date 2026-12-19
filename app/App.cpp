@@ -847,6 +847,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                 const auto xpage = xbook->doc->RenderPage(1, 1.0f, 1.0f);
                                 size_t painted = 0, filled = 0;
                                 bool styled = false, cjkFamily = false, clipped = false;
+                                bool headerLetters = false, headerNumbers = false;
                                 if (xpage) {
                                     for (const auto& s : xpage->spans) {
                                         if (s.paint) ++painted;
@@ -855,6 +856,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                         if (s.index >= 0 && s.family == L"Microsoft YaHei")
                                             cjkFamily = true;
                                         if (s.index >= 0 && s.clipWidth > 0) clipped = true;
+                                        if (s.index < 0 && s.text == L"A") headerLetters = true;
+                                        if (s.index < 0 && s.text == L"1") headerNumbers = true;
                                     }
                                 }
                                 const std::wstring xtext = xbook->doc->TextForRange(1, 0, 128);
@@ -891,9 +894,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L" flow=" + std::to_wstring(xpage && xpage->flow) +
                                     L", xlsxStyles=" + std::to_wstring(styled && filled > 0) +
                                     L", xlsxRowHeight=" + std::to_wstring(
-                                        xpage && std::fabs(xpage->h - 132.0f) < 0.5f) +
+                                        xpage && std::fabs(xpage->h - 156.0f) < 0.5f) +
                                     L", xlsxCjk=" + std::to_wstring(cjkFamily) +
                                     L", xlsxClip=" + std::to_wstring(clipped) +
+                                    L", xlsxHeaders=" +
+                                        std::to_wstring(headerLetters && headerNumbers) +
                                     L", xlsxFormula=" + std::to_wstring(
                                         xtext.find(L"42") != std::wstring::npos) +
                                     L", xlsxMerge=" + std::to_wstring(xd->HasMerge()) +
