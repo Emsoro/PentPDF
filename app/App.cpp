@@ -846,7 +846,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             if (xd) {
                                 const auto xpage = xbook->doc->RenderPage(1, 1.0f, 1.0f);
                                 size_t painted = 0, filled = 0;
-                                bool styled = false, cjkFamily = false;
+                                bool styled = false, cjkFamily = false, clipped = false;
                                 if (xpage) {
                                     for (const auto& s : xpage->spans) {
                                         if (s.paint) ++painted;
@@ -854,6 +854,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                         if (s.weight >= 700 || s.italic || s.underline) styled = true;
                                         if (s.index >= 0 && s.family == L"Microsoft YaHei")
                                             cjkFamily = true;
+                                        if (s.index >= 0 && s.clipWidth > 0) clipped = true;
                                     }
                                 }
                                 const std::wstring xtext = xbook->doc->TextForRange(1, 0, 128);
@@ -892,6 +893,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L", xlsxRowHeight=" + std::to_wstring(
                                         xpage && std::fabs(xpage->h - 132.0f) < 0.5f) +
                                     L", xlsxCjk=" + std::to_wstring(cjkFamily) +
+                                    L", xlsxClip=" + std::to_wstring(clipped) +
                                     L", xlsxFormula=" + std::to_wstring(
                                         xtext.find(L"42") != std::wstring::npos) +
                                     L", xlsxMerge=" + std::to_wstring(xd->HasMerge()) +

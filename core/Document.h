@@ -34,6 +34,10 @@ struct TextSpan {
     bool underline = false;
     bool strike = false;
     uint32_t background = 0; // AARRGGBB highlight / shading, 0 = none
+    // > 0: glyphs wrap/overflow only inside this width (page units). Spreadsheet
+    // cells use it so text cannot spill over neighbouring cells.
+    float clipWidth = 0;
+    bool wrapText = false;
 };
 
 // A picture that sits in a reflowable text flow. The bitmap is decoded once and

@@ -569,13 +569,18 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                 // the box -- visibly overlapping the next line.
                 const float x = dest.x + span.rect.x * scale;
                 const float y = dest.y + span.rect.y * scale;
-                const float width = std::max(span.rect.w * scale + 1.0f, dest.Right() - x);
+                float width = std::max(span.rect.w * scale + 1.0f, dest.Right() - x);
                 const float height = span.rect.h * scale;
+                const float clipW = span.clipWidth > 0
+                    ? std::max(1.0f, span.clipWidth * scale) : 0.0f;
+                if (span.wrapText && clipW > 0) width = clipW;
                 // DOCX highlight / character shading sits behind the glyphs.
                 // EPUB spans leave background == 0, so nothing changes for them.
                 if ((span.background >> 24) != 0)
                     ctx.FillRect(wui::Rect{x, y, span.rect.w * scale, height},
                                  ArgbToColor(span.background));
+                if (clipW > 0)
+                    ctx.PushClip(wui::Rect{x, y, clipW, height});
                 ctx.DrawText(span.text, wui::Rect{x, y, width, height},
                              ArgbToColor(span.color), span.fontSize * scale, span.weight,
                              wui::TextAlign::Left, span.family, span.italic);
@@ -589,10 +594,11 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                                  lineColor, std::max(1.0f, 1.0f * scale));
                 if (span.strike) {
                     const float mid = y + height * 0.55f;
-                    ctx.DrawLine(wui::Point{x, mid},
-                                 wui::Point{x + span.rect.w * scale, mid},
-                                 lineColor, std::max(1.0f, 1.0f * scale));
+                                 ctx.DrawLine(wui::Point{x, mid},
+                                  wui::Point{x + span.rect.w * scale, mid},
+                                  lineColor, std::max(1.0f, 1.0f * scale));
                 }
+                if (clipW > 0) ctx.PopClip();
             }
         } else if (page && page->bitmap.Valid()) {
             ctx.DrawBitmap(&page->bitmap, dest);

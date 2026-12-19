@@ -616,9 +616,28 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             if (style.vAlign == 0) ty = rect.y + 1.0f;
             else if (style.vAlign == 2) ty = rect.y + std::max(1.0f, rect.h - lineH - 1.0f);
 
+            float spanX = tx;
+            float spanY = ty;
+            float spanW = std::max(tw, 1.0f);
+            float spanH = lineH;
+            float clipWidth = 0.0f;
+            if (style.wrap) {
+                const float innerW = std::max(1.0f, rect.w - pad * 2.0f);
+                spanX = rect.x + pad;
+                spanY = rect.y + 1.0f;
+                spanW = innerW;
+                spanH = std::max(lineH, rect.h - 2.0f);
+                clipWidth = innerW;
+            } else {
+                // Let the alignment place the glyphs, but never past the cell's
+                // right edge (the sample workbooks otherwise overlap the next
+                // column when a long description fills a narrow cell).
+                clipWidth = std::max(1.0f, rect.Right() - tx);
+            }
+
             TextSpan span;
             span.index = cursor;
-            span.rect = wui::Rect{tx, ty, std::max(tw, 1.0f), lineH};
+            span.rect = wui::Rect{spanX, spanY, spanW, spanH};
             span.text = text;
             span.fontSize = style.size;
             span.weight = style.bold ? 700 : 400;
@@ -628,6 +647,8 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             span.italic = style.italic;
             span.underline = style.underline;
             span.strike = style.strike;
+            span.clipWidth = clipWidth;
+            span.wrapText = style.wrap;
             if (style.fill) span.background = style.fill;
             result->spans.push_back(std::move(span));
 
