@@ -74,6 +74,7 @@ private:
     void RebuildVisibleRows() const;
     void SyncSheetState() const;
     float PageHeight(const xlsx::XlsxSheet& sheet, int page) const;
+    int ScrollStart() const;
     void ApplyConditional(const xlsx::XlsxSheet& sheet, xlsx::XlsxCellStyle& style,
                           const xlsx::XlsxCell* cell, int row, int col) const;
     const std::vector<double>& RuleNumbers(const xlsx::XlsxSheet& sheet,

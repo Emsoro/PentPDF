@@ -319,18 +319,33 @@ int XlsxDocument::PageAtAnchor(const TextAnchor& anchor) const {
 int XlsxDocument::PageCount() const {
     SyncSheetState();
     if (visibleRows_.empty()) return 1;
-    return static_cast<int>((visibleRows_.size() + static_cast<size_t>(rowsPerBand_) - 1) /
+    const size_t scrollStart = static_cast<size_t>(ScrollStart());
+    const size_t count = visibleRows_.size() - scrollStart;
+    if (count == 0) return 1;
+    return static_cast<int>((count + static_cast<size_t>(rowsPerBand_) - 1) /
                             static_cast<size_t>(rowsPerBand_));
 }
 
 int XlsxDocument::PageForRow(int row) const {
     SyncSheetState();
     if (row < 0 || visibleRows_.empty()) return 1;
+    if (row < frozenRows_) return 1;
     // Frozen rows are always on screen; a hidden row maps to the next visible one.
     const auto it = std::lower_bound(visibleRows_.begin(), visibleRows_.end(), row);
     const size_t index = static_cast<size_t>(it - visibleRows_.begin());
-    return std::clamp(static_cast<int>(index / static_cast<size_t>(rowsPerBand_)) + 1,
+    const size_t scrollStart = static_cast<size_t>(ScrollStart());
+    if (index < scrollStart) return 1;
+    return std::clamp(static_cast<int>((index - scrollStart) /
+                                      static_cast<size_t>(rowsPerBand_)) + 1,
                       1, PageCount());
+}
+
+// Frozen rows live above every page; the paged band contains only rows after
+// them. visibleRows_ still holds them so row -> page mapping and RowHidden
+// checks stay simple.
+int XlsxDocument::ScrollStart() const {
+    return static_cast<int>(std::lower_bound(visibleRows_.begin(), visibleRows_.end(),
+                                             frozenRows_) - visibleRows_.begin());
 }
 
 float XlsxDocument::PageHeight(const XlsxSheet& sheet, int page) const {
@@ -341,9 +356,11 @@ float XlsxDocument::PageHeight(const XlsxSheet& sheet, int page) const {
     };
     for (int fr = 0; fr < frozenRows_; ++fr) addRow(fr);
     const int rowBegin = (page - 1) * rowsPerBand_;
+    const int scrollStart = ScrollStart();
     const int rowEnd = std::min<int>(rowBegin + rowsPerBand_,
-                                     static_cast<int>(visibleRows_.size()));
-    for (int vr = rowBegin; vr < rowEnd; ++vr) addRow(visibleRows_[static_cast<size_t>(vr)]);
+                                     static_cast<int>(visibleRows_.size()) - scrollStart);
+    for (int vr = rowBegin; vr < rowEnd; ++vr)
+        addRow(visibleRows_[static_cast<size_t>(scrollStart + vr)]);
     return std::max(height, rowHeight_);
 }
 
@@ -535,7 +552,9 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     result->h = PageHeight(*sheet, page);
 
     const int rowBegin = (page - 1) * rowsPerBand_;
-    const int rowEnd = std::min<int>(rowBegin + rowsPerBand_, static_cast<int>(visibleRows_.size()));
+    const int scrollStart = ScrollStart();
+    const int rowEnd = std::min<int>(rowBegin + rowsPerBand_,
+                                     static_cast<int>(visibleRows_.size()) - scrollStart);
     const float viewW = viewportW_ / std::max(0.1f, scale);
     float frozenW = 0;
     for (int c = 0; c < frozenCols_ && c < sheet->MaxCol(); ++c)
@@ -653,7 +672,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     }
     const float frozenH = y;
     for (int vr = rowBegin; vr < rowEnd; ++vr) {
-        const int row = visibleRows_[static_cast<size_t>(vr)];
+        const int row = visibleRows_[static_cast<size_t>(scrollStart + vr)];
         const float rh = rowHeightOf(row);
         renderRow(row, y, rh);
         y += rh;

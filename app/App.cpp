@@ -959,6 +959,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             auto zbook = pent::AsBook(zvm.Book.Get());
                             auto* zd = dynamic_cast<pent::XlsxDocument*>(zbook->doc.get());
                             const int lastPage = zd ? zd->PageCount() : 0;
+                            int headerCount = 0;
+                            if (const auto zfirst = zbook->doc->RenderPage(1, 1.0f, 1.0f))
+                                for (const auto& s : zfirst->spans)
+                                    if (s.index >= 0 && s.text == L"HDR_A") ++headerCount;
                             const auto zpage = zbook->doc->RenderPage(lastPage, 1.0f, 1.0f);
                             std::wstring ztext;
                             if (zpage) {
@@ -979,7 +983,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                 g_fixtureNote += L", xlsxFreezeReal=" + std::to_wstring(rowStays && colStays) +
                                     L"/" + std::to_wstring(lastPage) + L"/" +
                                     std::to_wstring(zd->FrozenRows()) + L"/" +
-                                    std::to_wstring(zd->FrozenCols());
+                                    std::to_wstring(zd->FrozenCols()) +
+                                    L", xlsxFreezeOnce=" + std::to_wstring(headerCount == 1);
                             }
                         }
                     }
