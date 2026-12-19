@@ -91,6 +91,7 @@ private:
     float LineHeightFor(float baseSize, const docx::ParaProps& para) const;
     float CharAdvance(const docx::Ch& ch) const;
     const std::wstring& FamilyFor(const docx::Ch& ch) const;
+    int WeightFor(const docx::Ch& ch) const;
     int ImageFor(const std::string& relId, std::wstring& error);
 
     std::wstring path_;

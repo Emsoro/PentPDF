@@ -114,6 +114,92 @@ bool HasFamily(const std::wstring& family) {
     return InstalledFoldedFamilies().count(FoldFontName(family)) != 0;
 }
 
+struct FaceResolution {
+    std::wstring family;
+    int weight = 0;
+    bool mapped = false;
+};
+
+std::wstring TrimSpaces(std::wstring s) {
+    while (!s.empty() && s.front() == L' ') s.erase(s.begin());
+    while (!s.empty() && s.back() == L' ') s.pop_back();
+    return s;
+}
+
+// Word stores rFonts as the face name the user picked ("MiSans Light",
+// "苹方 细体", "vivo Sans SC VF 200"). DirectWrite's CreateTextFormat expects
+// the family name plus a weight, so split the style suffix and map the
+// localized family base to the name DirectWrite knows.
+const FaceResolution& ResolveFace(const std::wstring& requested) {
+    static std::map<std::wstring, FaceResolution> cache;
+    if (auto it = cache.find(requested); it != cache.end()) return it->second;
+
+    FaceResolution result;
+    result.family = TrimSpaces(requested);
+    std::wstring base = result.family;
+    const std::wstring lower = FoldFontName(base);
+    int weight = 0;
+    bool changed = false;
+
+    static const std::vector<std::pair<std::wstring, int>> styleSuffixes = {
+        {L" extralight", 200}, {L" ultralight", 200},
+        {L" demibold", 600},   {L" semibold", 600},
+        {L" extrabold", 800},  {L" ultrabold", 800},
+        {L" thin", 100},       {L" light", 300},
+        {L" regular", 400},    {L" normal", 400},
+        {L" medium", 500},     {L" bold", 700},
+        {L" black", 900},      {L" heavy", 900},
+        {L" 特细", 200},       {L" 细体", 300},
+        {L" 常规", 400},       {L" 中等", 500},
+        {L" 粗体", 700},       {L" 特粗", 800},
+        {L" 黑体", 900},
+    };
+    for (const auto& item : styleSuffixes) {
+        if (lower.size() > item.first.size() &&
+            lower.compare(lower.size() - item.first.size(), item.first.size(), item.first) == 0) {
+            base = TrimSpaces(base.substr(0, base.size() - item.first.size()));
+            weight = item.second;
+            changed = true;
+            break;
+        }
+    }
+
+    // Named instances such as "vivo Sans SC VF 200": the trailing number is
+    // the weight. The Alibaba face name also carries a style number ("45 Light").
+    size_t digits = base.size();
+    while (digits > 0 && base[digits - 1] >= L'0' && base[digits - 1] <= L'9') --digits;
+    if (digits < base.size()) {
+        const int number = _wtoi(base.substr(digits).c_str());
+        const std::wstring without = TrimSpaces(base.substr(0, digits));
+        if (number >= 100 && number <= 900) {
+            if (weight == 0) weight = number;
+            base = without;
+            changed = true;
+        } else if (weight != 0 && !without.empty()) {
+            // e.g. "阿里巴巴普惠体 3.0 45" after removing "Light".
+            base = without;
+            changed = true;
+        }
+    }
+
+    static const std::map<std::wstring, std::wstring> aliases = {
+        {L"苹方", L"PingFang SC"},
+        {L"苹方-简", L"PingFang SC"},
+        {L"阿里巴巴普惠体 3.0", L"Alibaba PuHuiTi 3.0"},
+        {L"阿里巴巴普惠体 3", L"Alibaba PuHuiTi 3.0"},
+    };
+    const auto alias = aliases.find(FoldFontName(base));
+    if (alias != aliases.end()) {
+        base = alias->second;
+        changed = true;
+    }
+
+    result.family = base.empty() ? result.family : base;
+    result.weight = weight;
+    result.mapped = changed;
+    return cache.emplace(requested, std::move(result)).first->second;
+}
+
 const std::wstring& FallbackFamily(const std::wstring& family, bool cjk) {
     static const std::wstring empty;
     if (family.empty()) return empty;
@@ -346,18 +432,29 @@ bool DocxDocument::Open(const std::wstring& path, std::wstring& error) {
 }
 
 const std::wstring& DocxDocument::FamilyFor(const docx::Ch& ch) const {
-    if (IsCjk(ch.ch) && !ch.props.eastAsia.empty())
-        return FallbackFamily(ch.props.eastAsia, true);
-    return FallbackFamily(ch.props.family, IsCjk(ch.ch));
+    const std::wstring& requested =
+        (IsCjk(ch.ch) && !ch.props.eastAsia.empty()) ? ch.props.eastAsia : ch.props.family;
+    const FaceResolution& face = ResolveFace(requested);
+    if (face.mapped) return face.family;
+    return FallbackFamily(requested, IsCjk(ch.ch));
+}
+
+int DocxDocument::WeightFor(const docx::Ch& ch) const {
+    const std::wstring& requested =
+        (IsCjk(ch.ch) && !ch.props.eastAsia.empty()) ? ch.props.eastAsia : ch.props.family;
+    const FaceResolution& face = ResolveFace(requested);
+    if (ch.props.weight > 400) return ch.props.weight;
+    return face.weight > 0 ? face.weight : ch.props.weight;
 }
 
 float DocxDocument::CharAdvance(const docx::Ch& ch) const {
     const std::wstring& family = FamilyFor(ch);
+    const int weight = WeightFor(ch);
     const uint64_t fam = HashFont(family);
     const uint64_t italic = ch.props.italic ? 1ull : 0ull;
     const uint64_t sizeKey = static_cast<uint64_t>(std::lround(ch.props.size * 8.0f)) & 0x1FFFF;
     const uint64_t key = (fam << 44) | (italic << 43) |
-                         (static_cast<uint64_t>(ch.props.weight & 0x3FF) << 33) |
+                         (static_cast<uint64_t>(weight & 0x3FF) << 33) |
                          (static_cast<uint64_t>(static_cast<uint16_t>(ch.ch)) << 17) | sizeKey;
     const auto cached = advanceCache_.find(key);
     if (cached != advanceCache_.end()) return cached->second;
@@ -368,13 +465,13 @@ float DocxDocument::CharAdvance(const docx::Ch& ch) const {
     float advance = 0;
     if (IsDocxSpace(ch.ch)) {
         const std::wstring probe = std::wstring(L"|") + ch.ch + L"|";
-        advance = MeasureText(probe, ch.props.size, ch.props.weight,
+        advance = MeasureText(probe, ch.props.size, weight,
                               family, ch.props.italic) -
-                  MeasureText(L"||", ch.props.size, ch.props.weight, family, ch.props.italic);
+                  MeasureText(L"||", ch.props.size, weight, family, ch.props.italic);
         if (advance <= 0)
             advance = ch.props.size * (IsFullWidthSpace(ch.ch) ? 1.0f : 0.28f);
     } else {
-        advance = MeasureText(std::wstring(1, ch.ch), ch.props.size, ch.props.weight,
+        advance = MeasureText(std::wstring(1, ch.ch), ch.props.size, weight,
                               family, ch.props.italic);
     }
     advanceCache_.emplace(key, advance);
@@ -578,7 +675,7 @@ float DocxDocument::EmitFurniture(std::vector<TextSpan>& out,
         span.text = std::move(text);
         span.fontSize = lead.props.size;
         span.rect = wui::Rect{x, lineY, advance, lineH};
-        span.weight = lead.props.weight;
+        span.weight = WeightFor(lead);
         span.color = lead.props.color;
         span.family = FamilyFor(lead);
         span.italic = lead.props.italic;
@@ -665,7 +762,7 @@ void DocxDocument::Repaginate() {
                         const wchar_t mark = tab.leader == 1 ? L'.' : L'-';
                         const float markW = MeasureText(
                             std::wstring(1, mark), chars[i].props.size,
-                            chars[i].props.weight, FamilyFor(chars[i]),
+                            WeightFor(chars[i]), FamilyFor(chars[i]),
                             chars[i].props.italic);
                         const float step = std::max(3.0f, markW * 2.0f);
                         const float markLen = tab.leader == 1
@@ -701,7 +798,7 @@ void DocxDocument::Repaginate() {
             span.rect = wui::Rect{x, lineY + (align == 1 ? -span.fontSize * 0.25f :
                                             (align == -1 ? span.fontSize * 0.2f : 0.0f)),
                                   width, lineH};
-            span.weight = chars[i].props.weight;
+            span.weight = WeightFor(chars[i]);
             span.color = chars[i].props.color;
             span.family = FamilyFor(chars[i]);
             span.italic = chars[i].props.italic;
