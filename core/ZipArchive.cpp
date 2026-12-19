@@ -5,6 +5,11 @@
 #include <algorithm>
 #include <cstdio>
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 namespace pent {
 namespace {
 
@@ -66,14 +71,29 @@ void ApplyZip64Extra(const uint8_t* extra, size_t extraLen, uint64_t& uncomp,
 } // namespace
 
 bool ReadAllBytes(const std::wstring& path, std::vector<uint8_t>& out) {
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    // Word/Excel keep documents open with a write handle. fopen uses a share
+    // mode that can reject those files; allow readers/writers/deleters so the
+    // original can be read while Office still has it open.
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(h, &size) && size.QuadPart > 0)
+        out.reserve(static_cast<size_t>(size.QuadPart));
     char buf[8192];
-    size_t n = 0;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+    bool ok = true;
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(h, buf, sizeof(buf), &n, nullptr)) {
+            ok = GetLastError() == ERROR_HANDLE_EOF;
+            break;
+        }
+        if (n == 0) break;
         out.insert(out.end(), buf, buf + n);
-    fclose(f);
-    return true;
+    }
+    CloseHandle(h);
+    return ok;
 }
 
 std::string NormalizeZipName(const std::string& name) {
