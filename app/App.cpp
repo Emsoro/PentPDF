@@ -977,7 +977,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
                     // True freeze panes: frozen row/col must survive both a page
                     // jump and a horizontal scroll.
-                    const auto probeWorkbook = [&](const wchar_t* name, const wchar_t* label) {
+                    const auto probeWorkbook = [&](const wchar_t* name, const wchar_t* label,
+                                                   const wchar_t* expected) {
                         const std::wstring probePath = FindFixture(name);
                         if (probePath.empty()) return;
                         pent::ReaderVm probeVm;
@@ -1006,10 +1007,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             std::to_wstring(probePage ? probePage->spans.size() : 0) + L"/" +
                             std::to_wstring(probeText.size()) + L"/" +
                             std::to_wstring(probePage && probePage->h > 1.0f) + L"/" +
-                            std::to_wstring(probeVisible);
+                            std::to_wstring(probeVisible) + L"/" +
+                            std::to_wstring(expected &&
+                                probeText.find(expected) != std::wstring::npos);
                     };
-                    probeWorkbook(L"sample1.xlsx", L"xlsxSample1");
-                    probeWorkbook(L"sample2.xlsx", L"xlsxSample2");
+                    probeWorkbook(L"sample1.xlsx", L"xlsxSample1", nullptr);
+                    probeWorkbook(L"sample2.xlsx", L"xlsxSample2", nullptr);
+                    probeWorkbook(L"chip\\CV32E40P_interrupts.xlsx",
+                                  L"xlsxChipInterrupts", L"Interrupt Interface");
+                    probeWorkbook(L"chip\\CV32E40P_debug.xlsx",
+                                  L"xlsxChipDebug", L"Debug mode can be entered");
+                    probeWorkbook(L"chip\\CV32E40P_OBI_VerifPlan.xlsx",
+                                  L"xlsxChipObi", L"OBIv1.0");
+                    probeWorkbook(L"chip\\Zenodo_NB_LDPC_TestResult.xlsx",
+                                  L"xlsxChipResult", L"Voltage/V");
 
                     // Formulas without cached values: visible cells get a small
                     // safe fallback evaluation (aggregates, IF, ROUND, CONCAT,
