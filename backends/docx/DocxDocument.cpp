@@ -100,12 +100,18 @@ std::wstring FoldFontName(const std::wstring& s) {
     return out;
 }
 
-bool HasFamily(const std::set<std::wstring>& installed, const std::wstring& family) {
+const std::set<std::wstring>& InstalledFoldedFamilies() {
+    static const std::set<std::wstring> folded = [] {
+        std::set<std::wstring> out;
+        for (const auto& item : InstalledFamilies()) out.insert(FoldFontName(item));
+        return out;
+    }();
+    return folded;
+}
+
+bool HasFamily(const std::wstring& family) {
     if (family.empty()) return false;
-    const std::wstring folded = FoldFontName(family);
-    for (const auto& item : installed)
-        if (FoldFontName(item) == folded) return true;
-    return false;
+    return InstalledFoldedFamilies().count(FoldFontName(family)) != 0;
 }
 
 const std::wstring& FallbackFamily(const std::wstring& family, bool cjk) {
@@ -113,7 +119,12 @@ const std::wstring& FallbackFamily(const std::wstring& family, bool cjk) {
     if (family.empty()) return empty;
     const auto& installed = InstalledFamilies();
     if (installed.empty()) return family; // Cannot enumerate; trust DirectWrite.
-    if (HasFamily(installed, family)) return family;
+    // Font resolution is queried once per character during layout. Cache the
+    // decision so repeated runs do not scan every installed face again.
+    static std::map<std::pair<std::wstring, bool>, std::wstring> cache;
+    const auto key = std::make_pair(family, cjk);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    if (HasFamily(family)) return cache.emplace(key, family).first->second;
     static const std::vector<std::wstring> cjkChain = {
         L"Microsoft YaHei", L"微软雅黑", L"DengXian", L"等线",
         L"SimSun", L"宋体", L"Noto Sans CJK SC", L"Segoe UI"};
@@ -121,8 +132,8 @@ const std::wstring& FallbackFamily(const std::wstring& family, bool cjk) {
         L"Calibri", L"Segoe UI", L"Arial", L"Microsoft YaHei"};
     const std::vector<std::wstring>& chain = cjk ? cjkChain : latinChain;
     for (const auto& candidate : chain)
-        if (HasFamily(installed, candidate)) return candidate;
-    return family;
+        if (HasFamily(candidate)) return cache.emplace(key, candidate).first->second;
+    return cache.emplace(key, family).first->second;
 }
 
 bool PageEmpty(const DocxDocument::FlowPage& page) {
