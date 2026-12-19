@@ -951,6 +951,40 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
                     // True freeze panes: frozen row/col must survive both a page
                     // jump and a horizontal scroll.
+                    const auto probeWorkbook = [&](const wchar_t* name, const wchar_t* label) {
+                        const std::wstring probePath = FindFixture(name);
+                        if (probePath.empty()) return;
+                        pent::ReaderVm probeVm;
+                        std::wstring probeError;
+                        if (!probeVm.LoadPath(probePath, probeError)) {
+                            g_fixtureNote += std::wstring(L", ") + label + L"=error:" + probeError;
+                            return;
+                        }
+                        auto probeBook = pent::AsBook(probeVm.Book.Get());
+                        const int probePages = probeBook->doc->PageCount();
+                        const auto probePage = probeBook->doc->RenderPage(1, 1.0f, 1.0f);
+                        const std::wstring probeText =
+                            probeBook->doc->TextForRange(1, 0, 2048);
+                        bool probeVisible = false;
+                        if (probePage) {
+                            for (const auto& span : probePage->spans) {
+                                if (span.index >= 0 && (span.color >> 24) != 0 &&
+                                    (span.color & 0xFFFFFFu) != 0xFFFFFFu) {
+                                    probeVisible = true;
+                                    break;
+                                }
+                            }
+                        }
+                        g_fixtureNote += std::wstring(L", ") + label + L"=" +
+                            std::to_wstring(probePages) + L"/" +
+                            std::to_wstring(probePage ? probePage->spans.size() : 0) + L"/" +
+                            std::to_wstring(probeText.size()) + L"/" +
+                            std::to_wstring(probePage && probePage->h > 1.0f) + L"/" +
+                            std::to_wstring(probeVisible);
+                    };
+                    probeWorkbook(L"sample1.xlsx", L"xlsxSample1");
+                    probeWorkbook(L"sample2.xlsx", L"xlsxSample2");
+
                     const std::wstring xfreeze = FindFixture(L"freeze.xlsx");
                     if (!xfreeze.empty()) {
                         std::wstring freezeError;

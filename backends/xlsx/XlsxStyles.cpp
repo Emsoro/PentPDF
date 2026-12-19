@@ -152,7 +152,14 @@ uint32_t XlsxStyles::ResolveColor(const pugi::xml_node& node) const {
     const std::string theme = Attr(node, "theme");
     if (!theme.empty()) {
         try {
-            const size_t idx = static_cast<size_t>(std::stoul(theme));
+            const size_t raw = static_cast<size_t>(std::stoul(theme));
+            // SpreadsheetML swaps the first two pairs relative to DrawingML:
+            // 0 = lt1, 1 = dk1, 2 = lt2, 3 = dk2. clrScheme itself is stored in
+            // DrawingML order (dk1, lt1, dk2, lt2, accents...), so translate
+            // before indexing; otherwise Excel's default theme="1" text becomes
+            // white on a white cell.
+            static const size_t kThemeMap[12] = {1, 0, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11};
+            const size_t idx = raw < 12 ? kThemeMap[raw] : raw;
             if (idx < themeColors_.size()) {
                 uint32_t c = themeColors_[idx];
                 const std::string tint = Attr(node, "tint");
@@ -201,7 +208,7 @@ bool XlsxStyles::Load(pugi::xml_node styles, pugi::xml_node theme, std::wstring&
     // Fallback theme (Office default) so theme-tinted styles still look right.
     if (themeColors_.empty()) {
         const char* defaults[] = {"000000","FFFFFF","44546A","E7E6E6","5B9BD5","ED7D31",
-                                  "A5A5A5","FFC000","4472C4","70AD47"};
+                                  "A5A5A5","FFC000","4472C4","70AD47","0563C1","954F72"};
         for (const char* v : defaults) themeColors_.push_back(Rgb(v));
     }
 
