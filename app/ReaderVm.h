@@ -140,7 +140,7 @@ public:
     wui::ObservableProperty<int> ClosePromptResult{"ClosePromptResult", -1};
 
     wui::ObservableProperty<bool> AboutOpen{"AboutOpen", false};
-    wui::ObservableProperty<std::wstring> AboutVersionText{"AboutVersionText", L"版本 1.3.4.0"};
+    wui::ObservableProperty<std::wstring> AboutVersionText{"AboutVersionText", L"版本 1.5.0"};
     wui::ObservableProperty<std::wstring> AboutStatusText{"AboutStatusText", L"正在检查更新…"};
     wui::ObservableProperty<bool> AboutUpdateVisible{"AboutUpdateVisible", false};
 

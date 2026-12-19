@@ -25,7 +25,7 @@ constexpr int kToolPan = 1;
 constexpr int kToolHighlight = 2;
 constexpr int kToolNote = 3;
 constexpr int kToolInk = 4;
-constexpr wchar_t kAppVersion[] = L"1.3.4.0";
+constexpr wchar_t kAppVersion[] = L"1.5.0";
 
 // Palettes shared by the second toolbar row. Highlights are drawn translucent,
 // notes/ink at full opacity; the exact ARGB is stored in the sidecar.

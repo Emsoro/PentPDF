@@ -230,8 +230,8 @@ $Defs = @(
     '/DNOMINMAX', '/DWIN32_LEAN_AND_MEAN', '/DUNICODE', '/D_UNICODE',
     '/DLUNASVG_BUILD', '/DLUNASVG_BUILD_STATIC', '/DLUNASVG_DISABLE_LOAD_SYSTEM_FONTS',
     '/DPLUTOVG_BUILD', '/DPLUTOVG_BUILD_STATIC', '/DPLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD',
-    '/DWUI_VERSION_MAJOR=1', '/DWUI_VERSION_MINOR=3',
-    '/DWUI_VERSION_PATCH=4', '/DWUI_VERSION_BUILD=0', '/DFPDF_STATIC'
+    '/DWUI_VERSION_MAJOR=1', '/DWUI_VERSION_MINOR=5',
+    '/DWUI_VERSION_PATCH=0', '/DWUI_VERSION_BUILD=0', '/DFPDF_STATIC'
 )
 
 # ccache cannot cache MSVC compiles that write PDB debug info per object (/Zi);
@@ -312,7 +312,7 @@ foreach ($src in @($FrameworkSources) + @($SvgCpp) + @($SvgC) + @($AppSources) +
 $ResDir = Join-Path $ProjectDir 'app\resources'
 $ResObj = Join-Path $ObjDir 'pent.res'
 $VersionArgs = @(
-    '/dWUI_VERSION_MAJOR=1', '/dWUI_VERSION_MINOR=4',
+    '/dWUI_VERSION_MAJOR=1', '/dWUI_VERSION_MINOR=5',
     '/dWUI_VERSION_PATCH=0', '/dWUI_VERSION_BUILD=0'
 )
 Invoke-Tool 'rc' (@('/nologo', "/fo$ResObj") + $VersionArgs + @(Join-Path $ResDir 'app.rc'))
