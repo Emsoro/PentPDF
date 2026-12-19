@@ -225,7 +225,9 @@ bool XlsxStyles::Load(pugi::xml_node styles, pugi::xml_node theme, std::wstring&
         if (!NodeIs(f, "font")) continue;
         Font font;
         if (pugi::xml_node n = Child(f, "sz")) {
-            try { font.s.size = static_cast<float>(std::stod(Attr(n, "val"))); } catch (...) {}
+            try {
+                font.s.size = static_cast<float>(std::stod(Attr(n, "val"))) * kXlsxPointToDip;
+            } catch (...) {}
         }
         font.s.bold = Child(f, "b") && OnOff(Child(f, "b"));
         font.s.italic = Child(f, "i") && OnOff(Child(f, "i"));

@@ -138,8 +138,8 @@ void XlsxSheet::Close() {
     hasFilter_ = false;
     filterRef_.clear();
     maxRow_ = maxCol_ = 0;
-    defaultRowH_ = 15.0f;
-    defaultColW_ = 48.0f;
+    defaultRowH_ = 15.0f * kXlsxPointToDip;
+    defaultColW_ = 48.0f * kXlsxPointToDip;
     revision_ = 0;
 }
 
@@ -303,8 +303,8 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
     hasFilter_ = false;
     filterRef_.clear();
     maxRow_ = maxCol_ = 0;
-    defaultRowH_ = 15.0f;
-    defaultColW_ = 48.0f;
+    defaultRowH_ = 15.0f * kXlsxPointToDip;
+    defaultColW_ = 48.0f * kXlsxPointToDip;
 
     FastXml x(xml);
     bool inCols = false;
@@ -353,10 +353,16 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
             }
         } else if (name == "sheetFormatPr") {
             const std::string h = x.attr("defaultRowHeight");
-            if (!h.empty()) { try { defaultRowH_ = static_cast<float>(std::stod(h)); } catch (...) {} }
+            if (!h.empty()) {
+                try { defaultRowH_ = static_cast<float>(std::stod(h)) * kXlsxPointToDip; }
+                catch (...) {}
+            }
             const std::string w = x.attr("defaultColWidth");
             if (!w.empty()) {
-                try { defaultColW_ = (static_cast<float>(std::stod(w)) * 7.0f + 5.0f) * 0.75f; }
+                try {
+                    defaultColW_ = (static_cast<float>(std::stod(w)) * 7.0f + 5.0f) *
+                                   0.75f * kXlsxPointToDip;
+                }
                 catch (...) {}
             }
         } else if (name == "cols") {
@@ -367,7 +373,10 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
             cw.max = std::max(cw.min, x.attrInt("max", cw.min + 2) - 1);
             const std::string w = x.attr("width");
             if (!w.empty()) {
-                try { cw.points = (static_cast<float>(std::stod(w)) * 7.0f + 5.0f) * 0.75f; }
+                try {
+                    cw.points = (static_cast<float>(std::stod(w)) * 7.0f + 5.0f) *
+                                0.75f * kXlsxPointToDip;
+                }
                 catch (...) { cw.points = defaultColW_; }
             } else {
                 cw.points = defaultColW_;
@@ -386,7 +395,9 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
             maxRow_ = std::max(maxRow_, row + 1);
             const std::string ht = x.attr("ht");
             if (!ht.empty()) {
-                try { rowHeights_[row] = static_cast<float>(std::stod(ht)); } catch (...) {}
+                try {
+                    rowHeights_[row] = static_cast<float>(std::stod(ht)) * kXlsxPointToDip;
+                } catch (...) {}
             }
             if (BoolAttr(x.attr("hidden"))) hiddenRows_.insert(row);
             if (type == FastXml::Type::Empty) {
@@ -639,8 +650,9 @@ void XlsxSheet::ParseRows(std::string_view xml, int fallbackRow, std::vector<Xls
                 }
             } catch (...) { cell.stringIndex = -1; }
         } else if (cellType == "b") {
-            cell.type = CellType::FormulaStr;
-            cell.text = valueText == "1" ? "TRUE" : "FALSE";
+            cell.type = CellType::Boolean;
+            cell.booleanValue = valueText == "1" || valueText == "true";
+            cell.text = cell.booleanValue ? "TRUE" : "FALSE";
         } else if (cellType == "e") {
             cell.type = CellType::Error;
             cell.text = valueText;

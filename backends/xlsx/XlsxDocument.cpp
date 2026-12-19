@@ -1,5 +1,6 @@
 #include "XlsxDocument.h"
 
+#include "XlsxFormula.h"
 #include "Widget.h" // TextSystem
 
 #include <windows.h>
@@ -261,8 +262,8 @@ void XlsxDocument::SetViewport(float w, float h, float) {
     const float nw = w >= 2.0f ? w : viewportW_;
     const float nh = h >= 2.0f ? h : viewportH_;
     const XlsxSheet* sheet = Sheet();
-    float nhRow = sheet ? sheet->DefaultRowHeight() : 15.0f;
-    if (nhRow <= 0.5f) nhRow = 15.0f;
+    float nhRow = sheet ? sheet->DefaultRowHeight() : 15.0f * xlsx::kXlsxPointToDip;
+    if (nhRow <= 0.5f) nhRow = 15.0f * xlsx::kXlsxPointToDip;
     const int nPer = std::max(1, static_cast<int>(std::floor(nh / nhRow)));
     const int nFrozenRows = sheet ? std::clamp(sheet->Freeze().ySplit, 0, nPer - 1) : 0;
     const int nFrozenCols = sheet ? std::max(0, sheet->Freeze().xSplit) : 0;
@@ -560,6 +561,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     for (int c = 0; c < frozenCols_ && c < sheet->MaxCol(); ++c)
         frozenW += sheet->ColWidth(c);
     const bool showFilterArrow = sheet->HasAutoFilter() && sheet->FilterHeaderRow() >= 0;
+    xlsx::FormulaEvaluator formulaEval(*sheet);
     const auto rowHeightOf = [&](int row) {
         const float h = sheet->RowHeight(row);
         return h > 0.5f ? h : rowHeight_;
@@ -567,7 +569,17 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
 
     int cursor = 0;
     auto emitCell = [&](int row, float y, int col, float drawX, float width, float rh) {
-        const xlsx::XlsxCell* cell = sheet->FindCell(row, col);
+        xlsx::XlsxCell cellCopy;
+        const xlsx::XlsxCell* found = sheet->FindCell(row, col);
+        const xlsx::XlsxCell* cell = nullptr;
+        if (found) {
+            cellCopy = *found;
+            // Keeping a stack copy is important: evaluating a formula may load
+            // distant row blocks and evict the block this cell came from.
+            if (!cellCopy.hasCachedValue && !cellCopy.formula.empty())
+                formulaEval.Resolve(cellCopy);
+            cell = &cellCopy;
+        }
         const xlsx::MergeRange* merge = sheet->MergeFor(row, col);
         bool covered = false;
         if (merge && (merge->r1 != row || merge->c1 != col)) covered = true;

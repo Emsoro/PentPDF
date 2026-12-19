@@ -101,7 +101,7 @@ private:
     mutable int cachedSheet_ = -1;
     float viewportW_ = 680.0f;
     float viewportH_ = 960.0f;
-    float rowHeight_ = 15.0f;
+    float rowHeight_ = 15.0f * xlsx::kXlsxPointToDip;
     int rowsPerPage_ = 64;
     int rowsPerBand_ = 64;      // scrollable rows per page, excluding frozen rows
     int frozenRows_ = 0;

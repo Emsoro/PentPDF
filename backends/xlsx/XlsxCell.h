@@ -25,6 +25,7 @@ struct XlsxCell {
     CellType type = CellType::Number;
     int stringIndex = -1;        // shared string index (type == Shared)
     double number = 0;           // numeric / date serial value
+    bool booleanValue = false;   // boolean cell / formula result
     std::string text;            // inline / error / cached string / formula text
     std::string formula;         // formula body without the leading '=', when present
     bool hasCachedValue = false;

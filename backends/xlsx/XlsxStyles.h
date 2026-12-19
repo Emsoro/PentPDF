@@ -13,9 +13,13 @@
 namespace pent {
 namespace xlsx {
 
+// Excel stores font sizes, row heights and column widths in points (1/72").
+// The reader lays pages out in DIP (1/96"), so convert at the parser boundary.
+inline constexpr float kXlsxPointToDip = 96.0f / 72.0f;
+
 struct XlsxCellStyle {
     std::wstring family;
-    float size = 11.0f;
+    float size = 11.0f * kXlsxPointToDip;
     bool bold = false;
     bool italic = false;
     bool underline = false;

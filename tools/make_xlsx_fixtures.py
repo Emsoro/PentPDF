@@ -368,6 +368,91 @@ def make_shared():
     return path
 
 
+def make_formula():
+    """Formulas without cached <v> values for the visible-cell evaluator."""
+    path = OUT / "formula.xlsx"
+    cells = {
+        "A1": "10", "A2": "20", "A3": "30",
+        "B1": "=SUM(A1:A3)", "B2": "=AVERAGE(A1:A3)", "B3": "=MIN(A1:A3)",
+        "B4": "=MAX(A1:A3)", "B5": '=IF(A1>5,"big","small")',
+        "B6": "=ROUND(10/3,2)", "B7": '=CONCAT("中",A1,"文")',
+        "B8": "=A1+A2*2", "B9": "=SUM(A1:A3)/COUNT(A1:A3)",
+        "B10": '=IFERROR(1/0,"safe")', "B11": '=IF(A1>100,"no",A2)',
+        "B12": '=CONCAT("A","B")&"C"',
+        "C1": "=A1/0", "C2": '=IF(A1>5,"ok",1/0)', "C3": "=A1+A2",
+        "C4": "=CONCAT(A1:A3)", "C5": "=IFERROR(A1/0,SUM(A1:A3))",
+        "C6": "=B1*2", "D1": "=SUM(A1:A3)/COUNT(A1:A3)", "D2": "=ROUND(10/3,2)",
+    }
+    rows = []
+    for r in range(1, 13):
+        parts = ['<row r="%d">' % r]
+        for col in ("A", "B", "C", "D"):
+            ref = "%s%d" % (col, r)
+            value = cells.get(ref)
+            if value is None:
+                continue
+            if value.startswith("="):
+                parts.append('<c r="%s"><f>%s</f></c>' % (ref, value[1:]))
+            else:
+                parts.append('<c r="%s"><v>%s</v></c>' % (ref, value))
+        parts.append('</row>')
+        rows.append("".join(parts))
+    sheet = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<dimension ref="A1:D12"/><sheetFormatPr defaultRowHeight="15"/>'
+        '<sheetData>' + "".join(rows) + '</sheetData></worksheet>'
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        '</Types>'
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>'
+    )
+    workbook = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="公式" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    workbook_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '</Relationships>'
+    )
+    styles = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+        '<fills count="2"><fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill></fills>'
+        '<borders count="1"><border/></borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>'
+        '</styleSheet>'
+    )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", root_rels)
+        z.writestr("xl/workbook.xml", workbook)
+        z.writestr("xl/_rels/workbook.xml.rels", workbook_rels)
+        z.writestr("xl/styles.xml", styles)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+    return path
+
+
 def make_broken():
     (OUT / "broken.xlsx").write_bytes(b"this is not a zip file at all")
 
@@ -387,9 +472,11 @@ if __name__ == "__main__":
     make_big()
     make_stream()
     make_shared()
+    make_formula()
     make_broken()
     make_encrypted()
     for name in ("small.xlsx", "features.xlsx", "freeze.xlsx", "stream.xlsx", "shared.xlsx",
+                 "formula.xlsx",
                  "big.xlsx", "broken.xlsx", "encrypted.xlsx"):
         p = OUT / name
         print("%-16s %10d bytes" % (name, p.stat().st_size))

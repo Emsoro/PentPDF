@@ -869,7 +869,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L" flow=" + std::to_wstring(xpage && xpage->flow) +
                                     L", xlsxStyles=" + std::to_wstring(styled && filled > 0) +
                                     L", xlsxRowHeight=" + std::to_wstring(
-                                        xpage && std::fabs(xpage->h - 99.0f) < 0.5f) +
+                                        xpage && std::fabs(xpage->h - 132.0f) < 0.5f) +
                                     L", xlsxCjk=" + std::to_wstring(cjkFamily) +
                                     L", xlsxFormula=" + std::to_wstring(
                                         xtext.find(L"42") != std::wstring::npos) +
@@ -984,6 +984,40 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                     };
                     probeWorkbook(L"sample1.xlsx", L"xlsxSample1");
                     probeWorkbook(L"sample2.xlsx", L"xlsxSample2");
+
+                    // Formulas without cached values: visible cells get a small
+                    // safe fallback evaluation (aggregates, IF, ROUND, CONCAT,
+                    // arithmetic and error propagation).
+                    const std::wstring xformula = FindFixture(L"formula.xlsx");
+                    if (!xformula.empty()) {
+                        std::wstring formulaError;
+                        pent::ReaderVm formulaVm;
+                        if (formulaVm.LoadPath(xformula, formulaError)) {
+                            auto formulaBook = pent::AsBook(formulaVm.Book.Get());
+                            const auto formulaPage =
+                                formulaBook->doc->RenderPage(1, 1.0f, 1.0f);
+                            std::vector<std::wstring> cellTexts;
+                            if (formulaPage)
+                                for (const auto& span : formulaPage->spans)
+                                    if (span.index >= 0) cellTexts.push_back(span.text);
+                            const auto hasText = [&](const wchar_t* wanted) {
+                                for (const auto& text : cellTexts)
+                                    if (text == wanted) return true;
+                                return false;
+                            };
+                            const bool formulaOk =
+                                hasText(L"60") && hasText(L"20") && hasText(L"10") &&
+                                hasText(L"30") && hasText(L"big") && hasText(L"3.33") &&
+                                hasText(L"中10文") && hasText(L"50") && hasText(L"safe") &&
+                                hasText(L"ABC") && hasText(L"102030") &&
+                                hasText(L"120") && hasText(L"ok") && hasText(L"#DIV/0!");
+                            g_fixtureNote += L", xlsxFormulaEval=" +
+                                std::to_wstring(formulaOk) + L"/" +
+                                std::to_wstring(cellTexts.size());
+                        } else {
+                            g_fixtureNote += L", xlsxFormulaEval failed: " + formulaError;
+                        }
+                    }
 
                     const std::wstring xfreeze = FindFixture(L"freeze.xlsx");
                     if (!xfreeze.empty()) {

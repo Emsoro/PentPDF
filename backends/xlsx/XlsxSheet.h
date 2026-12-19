@@ -132,8 +132,8 @@ private:
         std::string filterRef;
         int maxRow = 0;
         int maxCol = 0;
-        float defaultRowH = 15.0f;
-        float defaultColW = 48.0f;
+        float defaultRowH = 15.0f * kXlsxPointToDip;
+        float defaultColW = 48.0f * kXlsxPointToDip;
     };
 
     void LoadDxfs(XlsxPackage& pkg, const std::string& part);
@@ -171,8 +171,8 @@ private:
     std::string filterRef_;
     int maxRow_ = 0;
     int maxCol_ = 0;
-    float defaultRowH_ = 15.0f;
-    float defaultColW_ = 48.0f;
+    float defaultRowH_ = 15.0f * kXlsxPointToDip;
+    float defaultColW_ = 48.0f * kXlsxPointToDip;
     uint64_t revision_ = 0;
 
     bool background_ = false;
