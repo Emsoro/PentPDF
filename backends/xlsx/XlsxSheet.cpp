@@ -152,6 +152,9 @@ void XlsxSheet::ParseWorksheet(std::string& xml) {
     XlsxCell cell;
     std::string valueText, formulaText, isText;
     std::string cfSqref;
+    CondRule* activeRule = nullptr; // points into condRules_; one rule is open at a time
+    bool inColorScale = false;
+    bool inRuleFormula = false;
 
     auto finalizeCell = [&]() {
         if (!inCell) return;
@@ -202,6 +205,7 @@ void XlsxSheet::ParseWorksheet(std::string& xml) {
             if (inV) valueText += x.value();
             else if (inF) formulaText += x.value();
             else if (inT) isText += x.value();
+            else if (inRuleFormula && activeRule) activeRule->formula += x.value();
             continue;
         }
         if (type == FastXml::Type::End) {
@@ -212,6 +216,9 @@ void XlsxSheet::ParseWorksheet(std::string& xml) {
             else if (name == "c") finalizeCell();
             else if (name == "row") inRow = false;
             else if (name == "cols") inCols = false;
+            else if (name == "formula") inRuleFormula = false;
+            else if (name == "colorScale") inColorScale = false;
+            else if (name == "cfRule") activeRule = nullptr;
             continue;
         }
         // Self-closing text/element tags must not leave a parser flag open.
@@ -318,7 +325,25 @@ void XlsxSheet::ParseWorksheet(std::string& xml) {
             if (!cfSqref.empty())
                 for (const auto& r : SplitSpace(cfSqref)) ExpandRange(r, rule.ranges);
             condRules_.push_back(std::move(rule));
-            if (type == FastXml::Type::Empty) { /* rule complete, no formula */ }
+            activeRule = &condRules_.back();
+            if (type == FastXml::Type::Empty) activeRule = nullptr;
+        } else if (name == "formula" && activeRule) {
+            inRuleFormula = true;
+        } else if (name == "colorScale" && activeRule) {
+            inColorScale = true;
+        } else if (name == "cfvo" && activeRule) {
+            activeRule->cfvoTypes.push_back(x.attr("type"));
+            double v = 0;
+            try { v = std::stod(x.attr("val")); } catch (...) {}
+            activeRule->cfvoValues.push_back(v);
+        } else if (name == "color" && activeRule && inColorScale) {
+            const std::string rgb = x.attr("rgb");
+            uint32_t c = 0;
+            if (!rgb.empty()) {
+                try { c = static_cast<uint32_t>(std::stoul(rgb, nullptr, 16)); } catch (...) {}
+                if (rgb.size() != 8) c |= 0xFF000000u;
+            }
+            activeRule->colors.push_back(c);
         }
     }
     if (inCell) finalizeCell();
@@ -356,6 +381,27 @@ const XlsxCell* XlsxSheet::FindCell(int row, int col) const {
     for (size_t i = range.first; i < range.second; ++i)
         if (cells_[i].col == col) return &cells_[i];
     return nullptr;
+}
+
+int XlsxSheet::FilterHeaderRow() const {
+    if (filterRef_.empty()) return -1;
+    const size_t colon = filterRef_.find(':');
+    const std::string first = filterRef_.substr(0, colon == std::string::npos ? filterRef_.size() : colon);
+    int col = 0, row = 0;
+    if (!ParseRef(first, col, row)) return -1;
+    return row - 1;
+}
+
+bool XlsxSheet::InFilterRange(int row, int col) const {
+    if (filterRef_.empty()) return false;
+    const size_t colon = filterRef_.find(':');
+    const std::string a = filterRef_.substr(0, colon == std::string::npos ? filterRef_.size() : colon);
+    const std::string b = colon == std::string::npos ? a : filterRef_.substr(colon + 1);
+    int c1 = 0, r1 = 0, c2 = 0, r2 = 0;
+    if (!ParseRef(a, c1, r1) || !ParseRef(b, c2, r2)) return false;
+    if (c1 > c2) std::swap(c1, c2);
+    if (r1 > r2) std::swap(r1, r2);
+    return row >= r1 - 1 && row <= r2 - 1 && col >= c1 && col <= c2;
 }
 
 const MergeRange* XlsxSheet::MergeFor(int row, int col) const {

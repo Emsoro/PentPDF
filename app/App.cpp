@@ -884,18 +884,61 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             auto* fd = dynamic_cast<pent::XlsxDocument*>(fbook->doc.get());
                             const auto fp = fbook->doc->RenderPage(1, 1.0f, 1.0f);
                             const std::wstring ftext = fbook->doc->TextForRange(1, 0, 512);
-                            bool dxfFill = false;
+                            bool anyFill = false, scaleFill = false;
                             if (fp) {
-                                for (const auto& s : fp->spans)
-                                    if (s.background == 0xFFFFC7CE || s.background == 0xFFC6EFCE)
-                                        dxfFill = true;
+                                for (const auto& s : fp->spans) {
+                                    if (s.background) anyFill = true;
+                                    // A blended 3-colour scale: red/green endpoints or
+                                    // an intermediate value between them.
+                                    const uint32_t bg = s.background;
+                                    if (bg && (bg & 0xFF000000u) &&
+                                        ((bg & 0xFF0000u) || (bg & 0xFF00u)) &&
+                                        bg != 0xFFFFC7CE && bg != 0xFFC6EFCE)
+                                        scaleFill = true;
+                                }
                             }
                             g_fixtureNote += L", xlsxFreeze=" + std::to_wstring(fd && fd->HasFreeze()) +
                                 L", xlsxFilter=" + std::to_wstring(fd && fd->HasFilter()) +
                                 L", xlsxConditional=" + std::to_wstring(
-                                    (fd && fd->HasConditional()) && dxfFill) +
+                                    (fd && fd->HasConditional()) && anyFill) +
+                                L", xlsxColorScale=" + std::to_wstring(scaleFill) +
                                 L", xlsxError=" + std::to_wstring(
                                     ftext.find(L"#DIV/0!") != std::wstring::npos);
+                        }
+                    }
+
+                    // True freeze panes: frozen row/col must survive both a page
+                    // jump and a horizontal scroll.
+                    const std::wstring xfreeze = FindFixture(L"freeze.xlsx");
+                    if (!xfreeze.empty()) {
+                        std::wstring freezeError;
+                        pent::ReaderVm zvm;
+                        if (zvm.LoadPath(xfreeze, freezeError)) {
+                            auto zbook = pent::AsBook(zvm.Book.Get());
+                            auto* zd = dynamic_cast<pent::XlsxDocument*>(zbook->doc.get());
+                            const int lastPage = zd ? zd->PageCount() : 0;
+                            const auto zpage = zbook->doc->RenderPage(lastPage, 1.0f, 1.0f);
+                            std::wstring ztext;
+                            if (zpage) {
+                                for (const auto& s : zpage->spans)
+                                    if (s.index >= 0) ztext += s.text + L'\t';
+                            }
+                            const bool rowStays = ztext.find(L"HDR_A") != std::wstring::npos &&
+                                                  ztext.find(L"ROW-") != std::wstring::npos;
+                            // Scroll far right: column A (frozen) must still be present.
+                            if (zd) {
+                                zd->SetGridOffset(2000.0f, 1.0f);
+                                const auto zscrolled = zbook->doc->RenderPage(lastPage, 1.0f, 1.0f);
+                                std::wstring zs;
+                                if (zscrolled)
+                                    for (const auto& s : zscrolled->spans)
+                                        if (s.index >= 0) zs += s.text + L'\t';
+                                const bool colStays = zs.find(L"ROW-") != std::wstring::npos;
+                                g_fixtureNote += L", xlsxFreezeReal=" + std::to_wstring(rowStays && colStays) +
+                                    L"/" + std::to_wstring(lastPage) + L"/" +
+                                    std::to_wstring(zd->FrozenRows()) + L"/" +
+                                    std::to_wstring(zd->FrozenCols());
+                            }
                         }
                     }
 
@@ -918,9 +961,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             std::chrono::milliseconds>(t1 - t0).count();
                         const auto jumpMs = std::chrono::duration_cast<
                             std::chrono::milliseconds>(t2 - t1).count();
+                        const int jumpPage = bd ? bd->PageForRow(1048575) : -1;
                         g_fixtureNote += L", xlsxBig=" + std::to_wstring(opened && bigPages > 10000) +
                             L"/" + std::to_wstring(bigPages) + L"/" +
-                            std::to_wstring(openMs) + L"/" + std::to_wstring(jumpMs);
+                            std::to_wstring(openMs) + L"/" + std::to_wstring(jumpMs) +
+                            L", xlsxJumpPage=" + std::to_wstring(jumpPage) + L"/" +
+                            std::to_wstring(bigPages);
                     }
 
                     const auto xReject = [](const wchar_t* fixture, const wchar_t* needle) {

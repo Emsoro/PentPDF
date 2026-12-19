@@ -146,6 +146,9 @@ void XlsxDocument::SetViewport(float w, float h, float) {
     rowHeight_ = sheet ? sheet->DefaultRowHeight() : 15.0f;
     if (rowHeight_ <= 0.5f) rowHeight_ = 15.0f;
     rowsPerPage_ = std::max(1, static_cast<int>(std::floor(viewportH_ / rowHeight_)));
+    frozenRows_ = sheet ? std::clamp(sheet->Freeze().ySplit, 0, rowsPerPage_ - 1) : 0;
+    frozenCols_ = sheet ? std::max(0, sheet->Freeze().xSplit) : 0;
+    rowsPerBand_ = std::max(1, rowsPerPage_ - frozenRows_);
     pageCache_.clear();
     pageText_.clear();
 }
@@ -172,19 +175,28 @@ float XlsxDocument::GridWidth(float scale) const {
 TextAnchor XlsxDocument::AnchorAtPage(int page) const {
     TextAnchor a;
     a.chapter = active_;
-    a.offset = (std::max(1, page) - 1) * rowsPerPage_;
+    a.offset = (std::max(1, page) - 1) * rowsPerBand_;
     return a;
 }
 
 int XlsxDocument::PageAtAnchor(const TextAnchor& anchor) const {
     if (anchor.chapter != active_) return -1;
-    return anchor.offset / rowsPerPage_ + 1;
+    return anchor.offset / rowsPerBand_ + 1;
 }
 
 int XlsxDocument::PageCount() const {
     if (visibleRows_.empty()) return 1;
-    return static_cast<int>((visibleRows_.size() + static_cast<size_t>(rowsPerPage_) - 1) /
-                            static_cast<size_t>(rowsPerPage_));
+    return static_cast<int>((visibleRows_.size() + static_cast<size_t>(rowsPerBand_) - 1) /
+                            static_cast<size_t>(rowsPerBand_));
+}
+
+int XlsxDocument::PageForRow(int row) const {
+    if (row < 0 || visibleRows_.empty()) return 1;
+    // Frozen rows are always on screen; a hidden row maps to the next visible one.
+    const auto it = std::lower_bound(visibleRows_.begin(), visibleRows_.end(), row);
+    const size_t index = static_cast<size_t>(it - visibleRows_.begin());
+    return std::clamp(static_cast<int>(index / static_cast<size_t>(rowsPerBand_)) + 1,
+                      1, PageCount());
 }
 
 wui::Size XlsxDocument::PageSize(int page, float scale) const {
@@ -233,18 +245,64 @@ void XlsxDocument::ApplyConditional(const XlsxSheet& sheet, XlsxCellStyle& style
         } else if (rule.type == "expression" && cell && cell->type == xlsx::CellType::Number) {
             // A tiny safe subset: "A1>5" style comparisons on the current cell.
             const std::string& f = rule.formula;
-            const size_t op = f.find_first_of("<>");
+            const size_t op = f.find_first_of("<>=");
             if (op != std::string::npos) {
                 const double b = RuleNumber(f.substr(op + 1));
                 if (f[op] == '>') match = cell->number > b;
-                else match = cell->number < b;
+                else if (f[op] == '<') match = cell->number < b;
+                else match = std::fabs(cell->number - b) < 1e-9;
             }
         } else if (rule.type == "dataBar" && cell && cell->type == xlsx::CellType::Number) {
-            const double b = RuleNumber(rule.formula);
-            if (b > 0 && cell->number > 0) {
-                const float ratio = std::clamp(static_cast<float>(cell->number / b), 0.0f, 1.0f);
-                style.fill = 0x40FF7043u; // translucent bar tint; width handled by caller below
-                (void)ratio;
+            const double hi = rule.cfvoValues.size() > 1 ? rule.cfvoValues.back()
+                                                          : RuleNumber(rule.formula);
+            if (hi > 0 && cell->number > 0) {
+                const float ratio = std::clamp(static_cast<float>(cell->number / hi), 0.0f, 1.0f);
+                const uint32_t c = rule.colors.empty() ? 0xFF638EC6u : rule.colors.back();
+                // Blend towards the bar colour: a translucent approximation of
+                // an Excel data bar, drawn as the cell's background.
+                const uint32_t bg = 0xFFF2F2F2u;
+                auto chan = [&](int shift) {
+                    const int a = static_cast<int>((c >> shift) & 0xFF);
+                    const int b = static_cast<int>((bg >> shift) & 0xFF);
+                    return static_cast<uint32_t>(b + static_cast<int>((a - b) * ratio));
+                };
+                style.fill = (c & 0xFF000000u) | (chan(16) << 16) | (chan(8) << 8) | chan(0);
+                match = true;
+            }
+        } else if (rule.type == "colorScale" && cell && cell->type == xlsx::CellType::Number &&
+                   rule.colors.size() >= 2 && rule.cfvoValues.size() >= 2) {
+            double lo = rule.cfvoValues.front();
+            double hi = rule.cfvoValues.back();
+            if (hi <= lo) {
+                // cfvo type="min"/"max" carries no val: derive the endpoints
+                // from the numeric cells in the rule's own ranges.
+                bool have = false;
+                size_t visited = 0;
+                for (const auto& r : rule.ranges) {
+                    for (int k = r.first; k <= r.second && visited < 20000; ++k, ++visited) {
+                        const int rr = k / 16384, cc = k % 16384;
+                        const XlsxCell* c = sheet.FindCell(rr, cc);
+                        if (!c || c->type != xlsx::CellType::Number) continue;
+                        if (!have) { lo = hi = c->number; have = true; }
+                        else { lo = std::min(lo, c->number); hi = std::max(hi, c->number); }
+                    }
+                }
+            }
+            if (hi > lo) {
+                const double t = std::clamp((cell->number - lo) / (hi - lo), 0.0, 1.0);
+                const size_t segments = rule.colors.size() - 1;
+                const size_t seg = std::min(segments - 1,
+                    static_cast<size_t>(std::floor(t * static_cast<double>(segments))));
+                const double local = t * static_cast<double>(segments) - static_cast<double>(seg);
+                const uint32_t a = rule.colors[seg];
+                const uint32_t b = rule.colors[seg + 1];
+                auto mix = [&](int shift) {
+                    const int ca = static_cast<int>((a >> shift) & 0xFF);
+                    const int cb = static_cast<int>((b >> shift) & 0xFF);
+                    return static_cast<uint32_t>(ca + static_cast<int>((cb - ca) * local));
+                };
+                style.fill = 0xFF000000u | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+                match = true;
             }
         }
         if (match && rule.dxfId >= 0 && rule.dxfId < static_cast<int>(sheet.Dxfs().size())) {
@@ -274,94 +332,121 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     result->w = GridWidth(1.0f);
     result->h = rowHeight_ * static_cast<float>(rowsPerPage_);
 
-    const int rowBegin = (page - 1) * rowsPerPage_;
-    const int rowEnd = std::min<int>(rowBegin + rowsPerPage_, static_cast<int>(visibleRows_.size()));
+    const int rowBegin = (page - 1) * rowsPerBand_;
+    const int rowEnd = std::min<int>(rowBegin + rowsPerBand_, static_cast<int>(visibleRows_.size()));
     const float viewW = viewportW_ / std::max(0.1f, scale);
-    const float gridEnd = gridX_ + viewW + 64.0f;
+    float frozenW = 0;
+    for (int c = 0; c < frozenCols_ && c < sheet->MaxCol(); ++c)
+        frozenW += sheet->ColWidth(c);
+    const bool showFilterArrow = sheet->HasAutoFilter() && sheet->FilterHeaderRow() >= 0;
 
     std::wstring flat;
     int cursor = 0;
-    for (int vr = rowBegin; vr < rowEnd; ++vr) {
-        const int row = visibleRows_[static_cast<size_t>(vr)];
-        const float y = static_cast<float>(vr - rowBegin) * rowHeight_;
+    auto emitCell = [&](int row, float y, int col, float drawX, float width) {
+        const xlsx::XlsxCell* cell = sheet->FindCell(row, col);
+        const xlsx::MergeRange* merge = sheet->MergeFor(row, col);
+        bool covered = false;
+        if (merge && (merge->r1 != row || merge->c1 != col)) covered = true;
+
+        wui::Rect rect{drawX, y, width, rowHeight_};
+        if (merge && !covered) {
+            float mw = 0;
+            for (int c = merge->c1; c <= merge->c2; ++c) mw += sheet->ColWidth(c);
+            rect.w = mw;
+        }
+
+        if (cell && !covered) {
+            xlsx::XlsxCellStyle style = styles_.Get(cell->style);
+            ApplyConditional(*sheet, style, cell, row, col);
+            std::wstring text = styles_.Format(*cell, pkg_.Date1904());
+
+            const float tw = Measure(text, style.size, style.bold ? 700 : 400,
+                                     style.family, style.italic);
+            const float pad = 2.0f;
+            float tx = rect.x + pad;
+            if (style.hAlign == 1) tx = rect.x + std::max(pad, (rect.w - tw) * 0.5f);
+            else if (style.hAlign == 2) tx = rect.x + std::max(pad, rect.w - tw - pad);
+            const float lineH = style.size * 1.3f;
+            float ty = rect.y + std::max(1.0f, (rowHeight_ - lineH) * 0.5f);
+            if (style.vAlign == 0) ty = rect.y + 1.0f;
+            else if (style.vAlign == 2) ty = rect.y + std::max(1.0f, rowHeight_ - lineH - 1.0f);
+
+            TextSpan span;
+            span.index = cursor;
+            span.rect = wui::Rect{tx, ty, std::max(tw, 1.0f), lineH};
+            span.text = text;
+            span.fontSize = style.size;
+            span.weight = style.bold ? 700 : 400;
+            span.color = style.color;
+            span.paint = true;
+            span.family = style.family;
+            span.italic = style.italic;
+            span.underline = style.underline;
+            span.strike = style.strike;
+            if (style.fill) span.background = style.fill;
+            result->spans.push_back(std::move(span));
+
+            flat += text;
+            flat.push_back(L'\t');
+            cursor += static_cast<int>(text.size()) + 1;
+
+            if (style.border[0]) result->rules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
+            if (style.border[1]) result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
+            if (style.border[2]) result->rules.push_back(wui::Rect{rect.Right() - 1.0f, rect.y, 1.0f, rect.h});
+            if (style.border[3]) result->rules.push_back(wui::Rect{rect.x, rect.Bottom() - 1.0f, rect.w, 1.0f});
+        } else {
+            result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
+        }
+
+        // AutoFilter dropdown marker on header cells (paint-only, not selectable).
+        if (showFilterArrow && row == sheet->FilterHeaderRow() &&
+            sheet->InFilterRange(row, col)) {
+            TextSpan arrow;
+            arrow.index = -1;
+            arrow.rect = wui::Rect{drawX + width - 12.0f, y + 1.0f, 10.0f,
+                                   std::max(8.0f, rowHeight_ - 2.0f)};
+            arrow.text = L"\u25BE";
+            arrow.fontSize = 8.0f;
+            arrow.color = 0xFF44546Au;
+            arrow.paint = true;
+            result->spans.push_back(std::move(arrow));
+        }
+    };
+
+    auto renderRow = [&](int row, float y) {
         float x = 0;
         for (int col = 0; col < sheet->MaxCol(); ++col) {
             const float width = sheet->ColWidth(col);
             if (width <= 0) continue;
-            if (x + width < gridX_ - 1.0f || x > gridEnd) { x += width; continue; }
-
-            const xlsx::XlsxCell* cell = sheet->FindCell(row, col);
-            const xlsx::MergeRange* merge = sheet->MergeFor(row, col);
-            bool covered = false;
-            if (merge && (merge->r1 != row || merge->c1 != col)) covered = true;
-
-            wui::Rect rect{x, y, width, rowHeight_};
-            if (merge && !covered) {
-                float mw = 0;
-                for (int c = merge->c1; c <= merge->c2; ++c) mw += sheet->ColWidth(c);
-                rect.w = mw;
+            float drawX = x;
+            if (col >= frozenCols_) {
+                // Only the non-frozen region scrolls horizontally.
+                drawX = frozenW + (x - frozenW) - gridX_;
+                if (drawX + width <= frozenW || drawX > viewW) { x += width; continue; }
+            } else if (drawX + width <= 0 || drawX > viewW) {
+                x += width;
+                continue;
             }
-
-            if (cell && !covered) {
-                xlsx::XlsxCellStyle style = styles_.Get(cell->style);
-                ApplyConditional(*sheet, style, cell, row, col);
-                std::wstring text = styles_.Format(*cell, pkg_.Date1904());
-
-                const float tw = Measure(text, style.size, style.bold ? 700 : 400,
-                                         style.family, style.italic);
-                const float pad = 2.0f;
-                float tx = rect.x + pad;
-                if (style.hAlign == 1) tx = rect.x + std::max(pad, (rect.w - tw) * 0.5f);
-                else if (style.hAlign == 2) tx = rect.x + std::max(pad, rect.w - tw - pad);
-                const float lineH = style.size * 1.3f;
-                float ty = rect.y + std::max(1.0f, (rowHeight_ - lineH) * 0.5f);
-                if (style.vAlign == 0) ty = rect.y + 1.0f;
-                else if (style.vAlign == 2) ty = rect.y + std::max(1.0f, rowHeight_ - lineH - 1.0f);
-
-                TextSpan span;
-                span.index = cursor;
-                span.rect = wui::Rect{tx, ty, std::max(tw, 1.0f), lineH};
-                span.text = text;
-                span.fontSize = style.size;
-                span.weight = style.bold ? 700 : 400;
-                span.color = style.color;
-                span.paint = true;
-                span.family = style.family;
-                span.italic = style.italic;
-                span.underline = style.underline;
-                span.strike = style.strike;
-                if (style.fill) span.background = style.fill;
-                result->spans.push_back(std::move(span));
-
-                flat += text;
-                flat.push_back(L'\t');
-                cursor += static_cast<int>(text.size()) + 1;
-
-                if (style.border[0]) result->rules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
-                if (style.border[1]) result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
-                if (style.border[2]) result->rules.push_back(wui::Rect{rect.Right() - 1.0f, rect.y, 1.0f, rect.h});
-                if (style.border[3]) result->rules.push_back(wui::Rect{rect.x, rect.Bottom() - 1.0f, rect.w, 1.0f});
-            } else {
-                // Light grid line under every empty / covered cell.
-                result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
-            }
+            emitCell(row, y, col, drawX, width);
             x += width;
         }
-    }
+    };
+
+    // Frozen rows repeat at the top of every virtual page (a per-page overlay),
+    // so they stay visible while other rows scroll.
+    for (int fr = 0; fr < frozenRows_; ++fr)
+        renderRow(fr, static_cast<float>(fr) * rowHeight_);
+    for (int vr = rowBegin; vr < rowEnd; ++vr)
+        renderRow(visibleRows_[static_cast<size_t>(vr)],
+                  static_cast<float>(frozenRows_ + vr - rowBegin) * rowHeight_);
+
     if (!flat.empty() && flat.back() == L'\t') { flat.pop_back(); --cursor; }
 
-    // Freeze dividers (P1): draw the frozen row/column boundary lines. Cells
-    // themselves still flow with the grid; the lines mark the frozen region.
-    const auto& freeze = sheet->Freeze();
-    if (freeze.ySplit > 0) {
-        const float y = static_cast<float>(freeze.ySplit) * rowHeight_;
-        result->rules.push_back(wui::Rect{gridX_, y, viewW, 2.0f});
-    }
-    if (freeze.xSplit > 0) {
-        float fx = 0;
-        for (int c = 0; c < freeze.xSplit && c < sheet->MaxCol(); ++c) fx += sheet->ColWidth(c);
-        result->rules.push_back(wui::Rect{fx, 0, 2.0f, result->h});
-    }
+    // Freeze dividers drawn above the grid.
+    if (frozenRows_ > 0)
+        result->rules.push_back(wui::Rect{0, frozenRows_ * rowHeight_, viewW, 2.0f});
+    if (frozenCols_ > 0)
+        result->rules.push_back(wui::Rect{frozenW, 0, 2.0f, result->h});
 
     pageText_[index] = flat;
     pageCache_[index] = result;
@@ -372,6 +457,7 @@ int XlsxDocument::HitTestChar(int page, const wui::Point& pagePoint) {
     const auto p = RenderPage(page, 1.0f, 1.0f);
     if (!p) return -1;
     for (const auto& span : p->spans) {
+        if (span.index < 0) continue; // filter arrows / paint-only furniture
         const wui::Rect r = span.rect;
         if (pagePoint.x < r.x - 4 || pagePoint.x > r.x + r.w + 6 ||
             pagePoint.y < r.y - 4 || pagePoint.y > r.Bottom() + 4) continue;

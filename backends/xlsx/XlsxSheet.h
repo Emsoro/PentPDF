@@ -10,6 +10,7 @@
 #include "XlsxXml.h"
 
 #include <cstdint>
+#include <cstddef>
 #include <map>
 #include <set>
 #include <string>
@@ -45,6 +46,10 @@ struct CondRule {
     int priority = 0;
     bool stopIfTrue = false;
     std::vector<std::pair<int, int>> ranges; // (first cell, last cell) as row*16384+col
+    // colorScale: cfvo types/values and the matching gradient colours.
+    std::vector<std::string> cfvoTypes;
+    std::vector<double> cfvoValues;
+    std::vector<uint32_t> colors;
 };
 
 class XlsxSheet {
@@ -72,6 +77,8 @@ public:
     const FreezePane& Freeze() const { return freeze_; }
     bool HasAutoFilter() const { return hasFilter_; }
     const std::string& FilterRef() const { return filterRef_; }
+    int FilterHeaderRow() const; // 0-based
+    bool InFilterRange(int row, int col) const;
     const std::vector<CondRule>& CondRules() const { return condRules_; }
     const std::vector<XlsxCellStyle>& Dxfs() const { return dxfs_; }
     const std::wstring& Name() const { return name_; }

@@ -14,7 +14,12 @@ from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.formatting.rule import CellIsRule, DataBarRule, FormulaRule
+from openpyxl.formatting.rule import (
+    CellIsRule,
+    ColorScaleRule,
+    DataBarRule,
+    FormulaRule,
+)
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -123,6 +128,12 @@ def make_features():
         "A2:A11", DataBarRule(start_type="num", start_value=0,
                               end_type="num", end_value=10, color="FF638EC6")
     )
+    ws.conditional_formatting.add(
+        "C2:C11", ColorScaleRule(start_type="min", start_color="FFF8696B",
+                                 mid_type="percentile", mid_value=50,
+                                 mid_color="FFFFEB84",
+                                 end_type="max", end_color="FF63BE7B")
+    )
 
     dv = DataValidation(type="list", formula1='"a,b,c"', allow_blank=True)
     ws.add_data_validation(dv)
@@ -131,6 +142,27 @@ def make_features():
     path = OUT / "features.xlsx"
     wb.save(path)
     inject_cached_values(path, {"C2": "4"})
+    return path
+
+
+def make_freeze():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "冻结"
+    ws["A1"] = "HDR_A"
+    ws["B1"] = "HDR_B"
+    ws["C1"] = "HDR_C"
+    for r in range(2, 202):
+        ws.cell(row=r, column=1, value="ROW-%d" % r)
+        ws.cell(row=r, column=2, value=r)
+        ws.cell(row=r, column=3, value="C%d" % r)
+        ws.cell(row=r, column=26, value="FAR%d" % r)
+    ws.freeze_panes = "B2"
+    ws.column_dimensions["A"].width = 14
+    for col in range(2, 27):
+        ws.column_dimensions[get_column_letter(col)].width = 40
+    path = OUT / "freeze.xlsx"
+    wb.save(path)
     return path
 
 
@@ -166,9 +198,11 @@ def make_encrypted():
 if __name__ == "__main__":
     make_small()
     make_features()
+    make_freeze()
     make_big()
     make_broken()
     make_encrypted()
-    for name in ("small.xlsx", "features.xlsx", "big.xlsx", "broken.xlsx", "encrypted.xlsx"):
+    for name in ("small.xlsx", "features.xlsx", "freeze.xlsx",
+                 "big.xlsx", "broken.xlsx", "encrypted.xlsx"):
         p = OUT / name
         print("%-16s %10d bytes" % (name, p.stat().st_size))

@@ -55,6 +55,10 @@ public:
     bool HasFilter() const;
     bool HasConditional() const;
     bool HasMerge() const;
+    // 0-based sheet row -> virtual page, honouring frozen rows.
+    int PageForRow(int row) const;
+    int FrozenRows() const { return frozenRows_; }
+    int FrozenCols() const { return frozenCols_; }
 
 private:
     xlsx::XlsxSheet* Sheet();
@@ -81,6 +85,9 @@ private:
     float viewportH_ = 960.0f;
     float rowHeight_ = 15.0f;
     int rowsPerPage_ = 64;
+    int rowsPerBand_ = 64;      // scrollable rows per page, excluding frozen rows
+    int frozenRows_ = 0;
+    int frozenCols_ = 0;
     float gridX_ = 0.0f; // horizontal scroll position, in page points
 };
 
