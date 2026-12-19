@@ -884,6 +884,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     xvm.SelectSheet(1) && xd->ActiveSheet() == 1 &&
                                     xvm.PageIndex.Get() == 1 &&
                                     xvm.SelectSheet(0) && xd->ActiveSheet() == 0;
+                                const float colW0 = xd->GridColumnWidth(1);
+                                const bool colResize =
+                                    xd->SetGridColumnWidth(1, colW0 + 48.0f) &&
+                                    std::fabs(xd->GridColumnWidth(1) - (colW0 + 48.0f)) < 0.5f;
+                                const float colW1 = xd->GridColumnWidth(1);
+                                const bool colAutoFit =
+                                    xd->AutoFitGridColumn(1) &&
+                                    xd->GridColumnWidth(1) > 0.0f &&
+                                    std::fabs(xd->GridColumnWidth(1) - colW1) > 0.5f;
                                 const auto crossHits = xd->SearchAll(L"第二张表");
                                 const bool crossSearch =
                                     !crossHits.empty() && crossHits.front().sheet == 1 &&
@@ -924,6 +933,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L", xlsxMerge=" + std::to_wstring(xd->HasMerge()) +
                                     L", xlsxSwitch=" + std::to_wstring(xswitch) +
                                     L", xlsxSheetSelect=" + std::to_wstring(sheetSelect) +
+                                    L", xlsxColResize=" + std::to_wstring(colResize) +
+                                    L", xlsxColAutoFit=" + std::to_wstring(colAutoFit) +
                                     L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0) +
                                     L", xlsxSearchCross=" + std::to_wstring(crossSearch) +
                                     L"/" + std::to_wstring(crossHits.size()) +

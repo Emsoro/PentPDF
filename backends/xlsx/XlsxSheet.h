@@ -88,6 +88,7 @@ public:
     float DefaultColWidth() const { return defaultColW_; }
 
     float ColWidth(int col) const;         // points
+    void SetColumnWidth(int col, float width);
     float RowHeight(int row) const;        // points
     bool RowHidden(int row) const;
     bool ColHidden(int col) const;
@@ -174,6 +175,7 @@ private:
     mutable uint64_t cacheStamp_ = 0;
 
     std::vector<ColDef> cols_;
+    std::map<int, float> colWidthOverrides_;
     std::map<int, float> rowHeights_;
     std::set<int> hiddenRows_;
     std::vector<MergeRange> merges_;

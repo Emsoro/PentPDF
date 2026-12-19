@@ -83,6 +83,7 @@ private:
     void ShowFilterMenu(const wui::Point& local, int col);
     void ShowHeaderMenu(const wui::Point& local, bool column, int index);
     void RefreshGrid(bool resetPage);
+    void RefreshGridColumns();
 
     int slotBackground_ = -1;
     int slotBook_ = -1;
@@ -115,6 +116,9 @@ private:
     int dragPage_ = 0;
     int dragAnchor_ = -1;
     int dragCaret_ = -1;
+    int colResize_ = -1;
+    float colResizeStartX_ = 0.0f;
+    float colResizeStartWidth_ = 0.0f;
     wui::Point lastPointer_{0, 0};
     bool writing_ = false;
     bool inkActive_ = false;                 // a freehand stroke is being drawn

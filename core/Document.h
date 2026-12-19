@@ -188,6 +188,10 @@ public:
     virtual int GridFilterArrowAt(int, const wui::Point&) const { return -1; }
     virtual float GridChromeHeight() const { return 0.0f; }
     virtual float GridFrozenWidth() const { return 0.0f; }
+    virtual float GridColumnWidth(int) const { return 0.0f; }
+    virtual int GridColumnBoundaryAt(int, const wui::Point&) const { return -1; }
+    virtual bool SetGridColumnWidth(int, float) { return false; }
+    virtual bool AutoFitGridColumn(int) { return false; }
     virtual bool SetGridFrozenRows(int) { return false; }
     virtual bool SetGridFrozenColumns(int) { return false; }
     virtual bool SetGridFilter(int, const std::wstring&) { return false; }

@@ -441,6 +441,72 @@ float XlsxDocument::GridFrozenWidth() const {
     return width;
 }
 
+float XlsxDocument::GridColumnWidth(int col) const {
+    const XlsxSheet* sheet = Sheet();
+    return sheet && col >= 0 ? sheet->ColWidth(col) : 0.0f;
+}
+
+int XlsxDocument::GridColumnBoundaryAt(int page, const wui::Point& pagePoint) const {
+    const auto it = columnHeaderHits_.find(page);
+    if (it == columnHeaderHits_.end()) return -1;
+    for (const auto& [rect, col] : it->second) {
+        if (pagePoint.y < rect.y || pagePoint.y > rect.Bottom()) continue;
+        if (std::fabs(pagePoint.x - rect.Right()) <= 4.0f) return col;
+    }
+    return -1;
+}
+
+bool XlsxDocument::SetGridColumnWidth(int col, float width) {
+    XlsxSheet* sheet = Sheet();
+    if (!sheet || col < 0 || col >= sheet->MaxCol()) return false;
+    sheet->SetColumnWidth(col, std::clamp(width, 16.0f, 900.0f));
+    ClearPageCache();
+    return true;
+}
+
+bool XlsxDocument::AutoFitGridColumn(int col) {
+    SyncSheetState();
+    XlsxSheet* sheet = Sheet();
+    if (!sheet || col < 0 || col >= sheet->MaxCol()) return false;
+
+    // Scanning a bounded prefix keeps auto-fit instant even on a million-row
+    // sheet. Small sheets are scanned completely.
+    const int rowCount = sheet->MaxRow();
+    const int sampleEnd = std::min(rowCount, rowCount <= 5000 ? rowCount : 2000);
+    xlsx::FormulaEvaluator evaluator(*sheet);
+    float best = 0.0f;
+    auto measureText = [&](const std::wstring& text, const xlsx::XlsxCellStyle& style) {
+        size_t at = 0;
+        while (at <= text.size()) {
+            const size_t next = text.find(L'\n', at);
+            const std::wstring line = text.substr(
+                at, next == std::wstring::npos ? std::wstring::npos : next - at);
+            if (!line.empty()) {
+                const std::wstring family = ResolveFamily(style.family, line);
+                best = std::max(best, Measure(line, style.size,
+                                              style.bold ? 700 : 400, family, style.italic));
+            }
+            if (next == std::wstring::npos) break;
+            at = next + 1;
+        }
+    };
+    for (int r = 0; r < sampleEnd; ++r) {
+        const xlsx::XlsxCell* found = sheet->FindCell(r, col);
+        if (!found) continue;
+        xlsx::XlsxCell cell = *found;
+        if (!cell.hasCachedValue && !cell.formula.empty()) evaluator.Resolve(cell);
+        xlsx::XlsxCellStyle style = styles_.Get(cell.style);
+        ApplyConditional(*sheet, style, &cell, r, col);
+        measureText(styles_.Format(cell, pkg_.Date1904()), style);
+    }
+    float width = best + 10.0f;
+    if (sheet->HasAutoFilter() && sheet->InFilterRange(sheet->FilterHeaderRow(), col))
+        width += 24.0f; // leave room for the filter dropdown
+    sheet->SetColumnWidth(col, std::clamp(width, 24.0f, 800.0f));
+    ClearPageCache();
+    return true;
+}
+
 bool XlsxDocument::SetGridFrozenRows(int rows) {
     XlsxSheet* sheet = Sheet();
     if (!sheet) return false;

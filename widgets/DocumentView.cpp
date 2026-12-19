@@ -1307,6 +1307,25 @@ void DocumentView::RefreshGrid(bool resetPage) {
     Invalidate(wui::AffectsRender);
 }
 
+void DocumentView::RefreshGridColumns() {
+    auto book = CurrentBook();
+    if (!book || !book->doc || !book->doc->IsGrid()) return;
+    if (Mode() != 2) {
+        layoutValid_ = false;
+        Layout();
+        Invalidate(wui::AffectsRender);
+        return;
+    }
+    // Page heights depend only on rows, so a column-width change only needs the
+    // page widths and horizontal scroll range updated. Avoid rebuilding all
+    // 30k+ virtual page boxes while the user drags a column boundary.
+    const float width = book->doc->GridWidth(ViewScale());
+    for (auto& box : boxes_) box.rect.w = width;
+    ClampScrollX();
+    ApplyGridOffset();
+    Invalidate(wui::AffectsRender);
+}
+
 void DocumentView::ShowFilterMenu(const wui::Point& local, int col) {
     auto book = CurrentBook();
     if (!book || !book->doc) return;
@@ -1344,6 +1363,17 @@ void DocumentView::ShowFilterMenu(const wui::Point& local, int col) {
 
 void DocumentView::ShowHeaderMenu(const wui::Point& local, bool column, int index) {
     std::vector<wui::PopupMenuItem> items;
+    if (column) {
+        wui::PopupMenuItem fit;
+        fit.text = L"自适应列宽";
+        fit.enabled = index >= 0;
+        fit.invoke = [this, index]() {
+            auto book = CurrentBook();
+            if (book && book->doc && book->doc->AutoFitGridColumn(index))
+                RefreshGridColumns();
+        };
+        items.push_back(std::move(fit));
+    }
     wui::PopupMenuItem freeze;
     freeze.text = column ? L"冻结左侧列" : L"冻结以上行";
     freeze.enabled = index > 0;
@@ -1443,6 +1473,13 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
             if (chrome->rect.Contains(local)) {
                 book->doc->RenderPage(chrome->page, ViewScale(), DeviceScale());
                 const wui::Point pt = ToPagePoint(local, *chrome);
+                const int boundary = book->doc->GridColumnBoundaryAt(chrome->page, pt);
+                if (boundary >= 0) {
+                    colResize_ = boundary;
+                    colResizeStartX_ = local.x;
+                    colResizeStartWidth_ = book->doc->GridColumnWidth(boundary);
+                    return;
+                }
                 const int col = book->doc->GridFilterArrowAt(chrome->page, pt);
                 if (col >= 0) {
                     ShowFilterMenu(local, col);
@@ -1505,6 +1542,19 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
 }
 
 void DocumentView::OnPointerMove(const wui::Point& local) {
+    if (colResize_ >= 0) {
+        auto book = CurrentBook();
+        if (book && book->doc) {
+            const float width = std::clamp(
+                colResizeStartWidth_ + (local.x - colResizeStartX_) / std::max(0.1f, ViewScale()),
+                16.0f, 900.0f);
+            if (std::fabs(width - book->doc->GridColumnWidth(colResize_)) > 0.25f &&
+                book->doc->SetGridColumnWidth(colResize_, width)) {
+                RefreshGridColumns();
+            }
+        }
+        return;
+    }
     if (hscrollDragging_) {
         const wui::Rect track = HScrollbarTrack();
         const float travel = std::max(1.0f, track.w - HScrollbarThumbWidth());
@@ -1566,6 +1616,7 @@ void DocumentView::OnPointerMove(const wui::Point& local) {
 }
 
 void DocumentView::OnPointerUp(const wui::Point& local) {
+    if (colResize_ >= 0) { colResize_ = -1; return; }
     if (hscrollDragging_) { hscrollDragging_ = false; return; }
     if (scrollbarDragging_) { scrollbarDragging_ = false; return; }
     if (panning_) { panning_ = false; return; }

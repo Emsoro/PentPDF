@@ -146,6 +146,7 @@ void XlsxSheet::Close() {
     rowBlocks_.clear();
     cacheStamp_ = 0;
     cols_.clear();
+    colWidthOverrides_.clear();
     rowHeights_.clear();
     hiddenRows_.clear();
     merges_.clear();
@@ -1054,9 +1055,16 @@ const XlsxCell* XlsxSheet::FindCell(int row, int col) const {
 
 float XlsxSheet::ColWidth(int col) const {
     if (col < 0) return defaultColW_;
+    const auto overrideIt = colWidthOverrides_.find(col);
+    if (overrideIt != colWidthOverrides_.end()) return overrideIt->second;
     for (const auto& c : cols_)
         if (col >= c.min && col <= c.max) return c.hidden ? 0.0f : c.points;
     return defaultColW_;
+}
+
+void XlsxSheet::SetColumnWidth(int col, float width) {
+    if (col < 0) return;
+    colWidthOverrides_[col] = std::max(0.0f, width);
 }
 
 float XlsxSheet::RowHeight(int row) const {
