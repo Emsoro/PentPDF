@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cwctype>
+#include <set>
 
 namespace pent {
 namespace {
@@ -764,26 +765,65 @@ std::vector<SearchHit> XlsxDocument::SearchAll(const std::wstring& needle) {
     std::vector<SearchHit> hits;
     if (needle.empty()) return hits;
     const std::wstring foldedNeedle = Fold(needle);
-    // Only scan loaded/nearby pages; a million-row sheet is not fully rendered
-    // for a search. P2 adds a background full-sheet index.
-    const int pages = std::min(PageCount(), 64);
-    for (int page = 1; page <= pages; ++page) {
-        const auto p = RenderPage(page, 1.0f, 1.0f);
-        if (!p) continue;
-        for (const auto& span : p->spans) {
-            const std::wstring text = Fold(span.text);
-            for (size_t pos = 0; pos + foldedNeedle.size() <= text.size();) {
-                if (text.compare(pos, foldedNeedle.size(), foldedNeedle) == 0) {
+    constexpr size_t kMaxHits = 2000;
+    constexpr size_t kMaxCandidatePages = 512;
+    const int savedActive = active_;
+    const float savedGridX = gridX_;
+
+    // Search every sheet at cell level first, then render only the pages that
+    // actually contain a candidate cell. This covers all sheets and rows
+    // without rendering every virtual page of a million-row workbook.
+    for (int si = 0; si < SheetCount() && hits.size() < kMaxHits; ++si) {
+        if (si != active_) {
+            if (!SetActiveSheet(si)) continue;
+        } else {
+            SyncSheetState();
+        }
+        XlsxSheet* sheet = Sheet();
+        if (!sheet) continue;
+
+        xlsx::FormulaEvaluator evaluator(*sheet);
+        std::set<int> candidatePages;
+        sheet->ForEachCell([&](const xlsx::XlsxCell& source) {
+            if (candidatePages.size() >= kMaxCandidatePages) return;
+            xlsx::XlsxCell cell = source;
+            if (!cell.hasCachedValue && !cell.formula.empty()) evaluator.Resolve(cell);
+            const std::wstring text = Fold(styles_.Format(cell, pkg_.Date1904()));
+            if (text.find(foldedNeedle) == std::wstring::npos) return;
+            candidatePages.insert(PageForRow(cell.row));
+        });
+
+        for (int page : candidatePages) {
+            if (hits.size() >= kMaxHits) break;
+            const auto p = RenderPage(page, 1.0f, 1.0f);
+            if (!p) continue;
+            for (const auto& span : p->spans) {
+                if (span.index < 0) continue;
+                const std::wstring text = Fold(span.text);
+                size_t pos = 0;
+                while ((pos = text.find(foldedNeedle, pos)) != std::wstring::npos) {
                     SearchHit hit;
                     hit.page = page;
                     hit.start = span.index + static_cast<int>(pos);
                     hit.end = hit.start + static_cast<int>(foldedNeedle.size());
+                    hit.sheet = si;
                     hits.push_back(hit);
                     pos += foldedNeedle.size();
-                } else ++pos;
+                    if (hits.size() >= kMaxHits) break;
+                }
+                if (hits.size() >= kMaxHits) break;
             }
         }
-        if (hits.size() >= 2000) break;
+    }
+
+    if (savedActive != active_) {
+        if (SetActiveSheet(savedActive)) {
+            gridX_ = savedGridX;
+            pageCache_.clear();
+            pageStamp_ = 0;
+        }
+    } else {
+        gridX_ = savedGridX;
     }
     return hits;
 }

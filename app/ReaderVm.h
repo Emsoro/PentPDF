@@ -58,6 +58,7 @@ public:
     bool PumpSearch();
     void NextSearchHit();
     void PrevSearchHit();
+    void RefreshSearchMarks();
     void CopySelection();
     void HighlightSelection();
     void AddNote();

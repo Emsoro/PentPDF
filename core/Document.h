@@ -76,6 +76,7 @@ struct SearchHit {
     int page = 0;
     int start = -1;        // inclusive char index
     int end = -1;          // exclusive
+    int sheet = 0;         // XLSX: 0-based active sheet index
 };
 
 struct SearchMark {

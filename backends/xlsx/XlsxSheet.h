@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -77,6 +78,9 @@ public:
     bool IsIndexing() const { return !indexDone_.load(); }
     bool IndexFailed() const { return indexFailed_.load(); }
     bool UsedBackgroundIndex() const { return background_; }
+    // Visits every materialized cell (hidden rows included); used by the
+    // cross-sheet search index without forcing a full render of each page.
+    void ForEachCell(const std::function<void(const XlsxCell&)>& visit) const;
 
     int MaxRow() const { return maxRow_; } // 0-based, inclusive count of rows
     int MaxCol() const { return maxCol_; }

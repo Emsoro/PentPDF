@@ -21,7 +21,7 @@
 - 有未保存注释时，`Ctrl+W` / 标签页关闭会弹出「保存 / 不保存 / 取消」确认；右键标签可选择「关闭 / 关闭其他 / 关闭全部」，批量关闭也会逐条处理未保存注释。
 - Light / Dark 主题切换。
 
-MOBI 尚未实现（按计划 P2）；PDF / EPUB / DOCX / XLSX 主链路已可用，DOCX 为 Reflowable 重排阅读视图（不复制 Word 的精确分页结果），XLSX 为只读虚拟表格视图（不追求与 Excel 的打印分页一致）。XLSX 冻结行列在跨页滚动与水平滚动时保持可见；条件格式支持常见 cellIs / containsText / expression / colorScale / dataBar；筛选尊重保存状态中的隐藏行。百万行按“首屏 + 后台索引”加载，行块与虚拟页缓存有上限；全表搜索仍留待 P2。
+MOBI 尚未实现（按计划 P2）；PDF / EPUB / DOCX / XLSX 主链路已可用，DOCX 为 Reflowable 重排阅读视图（不复制 Word 的精确分页结果），XLSX 为只读虚拟表格视图（不追求与 Excel 的打印分页一致）。XLSX 冻结行列在跨页滚动与水平滚动时保持可见；条件格式支持常见 cellIs / containsText / expression / colorScale / dataBar；筛选尊重保存状态中的隐藏行。百万行按“首屏 + 后台索引”加载，行块与虚拟页缓存有上限；搜索覆盖所有 sheet 的单元格，命中结果可在 sheet 间跳转（单次最多 2000 条）。
 
 ## 构建
 

@@ -229,6 +229,17 @@ bool XlsxSheet::ConsumePendingIndex() {
     return true;
 }
 
+void XlsxSheet::ForEachCell(const std::function<void(const XlsxCell&)>& visit) const {
+    int lastBlock = -1;
+    for (const auto& span : rows_) {
+        const int block = span.row / kRowBlockSize;
+        if (block == lastBlock) continue;
+        lastBlock = block;
+        auto rowBlock = EnsureRowBlock(block);
+        for (const auto& cell : rowBlock->cells) visit(cell);
+    }
+}
+
 void XlsxSheet::LoadDxfs(XlsxPackage& pkg, const std::string& part) {
     pugi::xml_node styles = pkg.Xml(part);
     pugi::xml_node dxfs = Child(styles, "dxfs");

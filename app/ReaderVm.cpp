@@ -478,20 +478,34 @@ void ReaderVm::RunSearch() {
     book->activeSearchHit = -1;
     if (!needle.empty()) {
         book->searchHits = book->doc->SearchAll(needle);
-        book->searchMarks.reserve(book->searchHits.size());
-        for (size_t i = 0; i < book->searchHits.size(); ++i) {
-            const auto& hit = book->searchHits[i];
-            SearchMark mark;
-            mark.index = static_cast<int>(i);
-            mark.page = hit.page;
-            mark.quads = book->doc->QuadsForRange(hit.page, hit.start, hit.end);
-            book->searchMarks.push_back(std::move(mark));
-        }
+        RefreshSearchMarks();
     }
     if (needle.empty()) SearchCountText.Set(L"");
     else if (book->searchHits.empty()) SearchCountText.Set(L"无结果");
     else SearchCountText.Set(L"1 / " + std::to_wstring(book->searchHits.size()));
     SearchSeq.Set(SearchSeq.Get() + 1);
+}
+
+void ReaderVm::RefreshSearchMarks() {
+    auto book = CurrentBook();
+    if (!book || !book->doc) return;
+    book->searchMarks.clear();
+    const bool isXlsx = book->doc->Format() == L"xlsx";
+    int activeSheet = -1;
+    if (isXlsx) {
+        if (auto* xd = dynamic_cast<XlsxDocument*>(book->doc.get()))
+            activeSheet = xd->ActiveSheet();
+    }
+    book->searchMarks.reserve(book->searchHits.size());
+    for (size_t i = 0; i < book->searchHits.size(); ++i) {
+        const auto& hit = book->searchHits[i];
+        if (isXlsx && hit.sheet != activeSheet) continue;
+        SearchMark mark;
+        mark.index = static_cast<int>(i);
+        mark.page = hit.page;
+        mark.quads = book->doc->QuadsForRange(hit.page, hit.start, hit.end);
+        book->searchMarks.push_back(std::move(mark));
+    }
 }
 
 void ReaderVm::NextSearchHit() {
@@ -502,7 +516,21 @@ void ReaderVm::NextSearchHit() {
     book->activeSearchHit = (book->activeSearchHit + 1) % n;
     SearchCountText.Set(std::to_wstring(book->activeSearchHit + 1) + L" / " + std::to_wstring(n));
     SearchSeq.Set(SearchSeq.Get() + 1);
-    PageIndex.Set(book->searchHits[book->activeSearchHit].page);
+    const auto hit = book->searchHits[book->activeSearchHit];
+    bool sheetChanged = false;
+    if (book->doc->Format() == L"xlsx") {
+        if (auto* xd = dynamic_cast<XlsxDocument*>(book->doc.get())) {
+            if (xd->ActiveSheet() != hit.sheet && xd->SetActiveSheet(hit.sheet)) {
+                sheetChanged = true;
+                RefreshSearchMarks();
+            }
+        }
+    }
+    if (sheetChanged) {
+        Book.Set(nullptr);
+        Book.Set(std::static_pointer_cast<wui::RefObject>(book));
+    }
+    PageIndex.Set(hit.page);
 }
 
 void ReaderVm::PrevSearchHit() {
@@ -513,7 +541,21 @@ void ReaderVm::PrevSearchHit() {
     book->activeSearchHit = book->activeSearchHit <= 0 ? n - 1 : book->activeSearchHit - 1;
     SearchCountText.Set(std::to_wstring(book->activeSearchHit + 1) + L" / " + std::to_wstring(n));
     SearchSeq.Set(SearchSeq.Get() + 1);
-    PageIndex.Set(book->searchHits[book->activeSearchHit].page);
+    const auto hit = book->searchHits[book->activeSearchHit];
+    bool sheetChanged = false;
+    if (book->doc->Format() == L"xlsx") {
+        if (auto* xd = dynamic_cast<XlsxDocument*>(book->doc.get())) {
+            if (xd->ActiveSheet() != hit.sheet && xd->SetActiveSheet(hit.sheet)) {
+                sheetChanged = true;
+                RefreshSearchMarks();
+            }
+        }
+    }
+    if (sheetChanged) {
+        Book.Set(nullptr);
+        Book.Set(std::static_pointer_cast<wui::RefObject>(book));
+    }
+    PageIndex.Set(hit.page);
 }
 
 void ReaderVm::AddOutlineBranch(const std::shared_ptr<OutlineNode>& node) {

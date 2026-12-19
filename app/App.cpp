@@ -862,6 +862,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                 const bool xswitch = xd->SetActiveSheet(1) &&
                                                      xd->ActiveSheet() == 1 &&
                                                      xd->SetActiveSheet(0);
+                                const auto crossHits = xd->SearchAll(L"第二张表");
+                                const bool crossSearch =
+                                    !crossHits.empty() && crossHits.front().sheet == 1 &&
+                                    xd->ActiveSheet() == 0;
                                 g_fixtureNote += L", xlsx='" + xbook->doc->Format() +
                                     L"' sheets=" + std::to_wstring(xd->SheetCount()) +
                                     L" pages=" + std::to_wstring(xbook->doc->PageCount()) +
@@ -875,7 +879,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                         xtext.find(L"42") != std::wstring::npos) +
                                     L", xlsxMerge=" + std::to_wstring(xd->HasMerge()) +
                                     L", xlsxSwitch=" + std::to_wstring(xswitch) +
-                                    L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0);
+                                    L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0) +
+                                    L", xlsxSearchCross=" + std::to_wstring(crossSearch) +
+                                    L"/" + std::to_wstring(crossHits.size());
                             }
                         } else {
                             g_fixtureNote += L", xlsx failed: " + xlsxError;
