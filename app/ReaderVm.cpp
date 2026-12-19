@@ -1266,19 +1266,27 @@ void ReaderVm::OnTocSelected(const wui::Value& v) {
             auto book = CurrentBook();
             if (book && book->doc && book->doc->Format() == L"xlsx" &&
                 found->chapter >= 0) {
-                if (auto* xd = dynamic_cast<XlsxDocument*>(book->doc.get())) {
-                    if (xd->SetActiveSheet(found->chapter)) {
-                        Book.Set(nullptr);
-                        Book.Set(std::static_pointer_cast<wui::RefObject>(book));
-                        PageIndex.Set(1);
-                        return;
-                    }
-                }
+                SelectSheet(found->chapter);
+                return;
             }
             if (found->target > 0) PageIndex.Set(found->target);
             return;
         }
     }
+}
+
+bool ReaderVm::SelectSheet(int index) {
+    auto book = CurrentBook();
+    if (!book || !book->doc || book->doc->Format() != L"xlsx") return false;
+    auto* xd = dynamic_cast<XlsxDocument*>(book->doc.get());
+    if (!xd) return false;
+    if (xd->ActiveSheet() != index) {
+        if (!xd->SetActiveSheet(index)) return false;
+        Book.Set(nullptr);
+        Book.Set(std::static_pointer_cast<wui::RefObject>(book));
+    }
+    PageIndex.Set(1);
+    return true;
 }
 
 void ReaderVm::DeleteAnnotation() {

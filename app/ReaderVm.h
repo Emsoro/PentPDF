@@ -59,6 +59,9 @@ public:
     void NextSearchHit();
     void PrevSearchHit();
     void RefreshSearchMarks();
+    // XLSX sheet switching from the outline pane; republishes the book so the
+    // view rebuilds its page layout for the new sheet.
+    bool SelectSheet(int index);
     void CopySelection();
     void HighlightSelection();
     void AddNote();

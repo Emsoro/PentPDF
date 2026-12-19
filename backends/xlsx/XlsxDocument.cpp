@@ -128,7 +128,7 @@ bool XlsxDocument::Open(const std::wstring& path, std::wstring& error) {
     // Sheet directory in the existing outline/tree. `chapter` carries the sheet
     // index so the viewmodel can switch sheets on a click.
     for (size_t i = 0; i < sheets_.size(); ++i) {
-        auto node = std::make_shared<OutlineNode>(sheets_[i].name, 1);
+        auto node = std::make_shared<OutlineNode>(sheets_[i].name, -1);
         node->chapter = static_cast<int>(i);
         node->IsExpanded.Set(false);
         outline_.push_back(std::move(node));

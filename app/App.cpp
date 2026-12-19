@@ -71,13 +71,21 @@ private:
     std::function<void(const wui::Value&)> cb_;
 };
 
+// OutlineView's handle is a single size_t. XLSX uses the top bit to mark a
+// sheet switch; page targets keep using the plain value.
+constexpr size_t kSheetEntryFlag = size_t(1) << 31;
+
 void AppendOutlineBranch(const std::shared_ptr<pent::OutlineNode>& node, int level,
-                         std::vector<wui::OutlineEntry>& out) {
+                         std::vector<wui::OutlineEntry>& out, bool sheetNav) {
     if (!node) return;
     const int target = node->target > 0 ? node->target : 0;
-    out.push_back({node->TreeTitle(), level, static_cast<size_t>(target)});
+    size_t handle = static_cast<size_t>(target);
+    if (sheetNav && node->chapter >= 0)
+        handle = kSheetEntryFlag | static_cast<size_t>(node->chapter);
+    out.push_back({node->TreeTitle(), level, handle});
     if (!node->IsExpanded.Get()) return;
-    for (const auto& child : node->Children()) AppendOutlineBranch(child, level + 1, out);
+    for (const auto& child : node->Children())
+        AppendOutlineBranch(child, level + 1, out, sheetNav);
 }
 
 // The side pane is WAML-declared but model-backed (like Werfs' Navigation panes),
@@ -87,9 +95,11 @@ void RefreshSideOutline() {
     std::vector<wui::OutlineEntry> entries;
     auto list = std::dynamic_pointer_cast<wui::ObservableList<pent::OutlineNode>>(
         g_vm->Outline.Get());
+    auto book = pent::AsBook(g_vm->Book.Get());
+    const bool sheetNav = book && book->doc && book->doc->Format() == L"xlsx";
     if (list) {
         for (size_t i = 0; i < list->Count(); ++i)
-            AppendOutlineBranch(list->At(i), 0, entries);
+            AppendOutlineBranch(list->At(i), 0, entries, sheetNav);
     }
     g_sideOutline->SetEntries(std::move(entries));
 }
@@ -870,6 +880,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                 const bool xswitch = xd->SetActiveSheet(1) &&
                                                      xd->ActiveSheet() == 1 &&
                                                      xd->SetActiveSheet(0);
+                                const bool sheetSelect =
+                                    xvm.SelectSheet(1) && xd->ActiveSheet() == 1 &&
+                                    xvm.PageIndex.Get() == 1 &&
+                                    xvm.SelectSheet(0) && xd->ActiveSheet() == 0;
                                 const auto crossHits = xd->SearchAll(L"第二张表");
                                 const bool crossSearch =
                                     !crossHits.empty() && crossHits.front().sheet == 1 &&
@@ -909,6 +923,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                         xtext.find(L"42") != std::wstring::npos) +
                                     L", xlsxMerge=" + std::to_wstring(xd->HasMerge()) +
                                     L", xlsxSwitch=" + std::to_wstring(xswitch) +
+                                    L", xlsxSheetSelect=" + std::to_wstring(sheetSelect) +
                                     L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0) +
                                     L", xlsxSearchCross=" + std::to_wstring(crossSearch) +
                                     L"/" + std::to_wstring(crossHits.size()) +
@@ -1404,6 +1419,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         if (g_sideOutline) {
             g_sideOutline->OnJump = [](size_t line) {
                 if (!g_vm || line == 0) return;
+                if (line & kSheetEntryFlag) {
+                    g_vm->SelectSheet(static_cast<int>(line & ~kSheetEntryFlag));
+                    return;
+                }
                 g_vm->PageIndex.Set(static_cast<int>(line));
             };
         }
