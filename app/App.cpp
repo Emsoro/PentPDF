@@ -866,6 +866,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                 const bool crossSearch =
                                     !crossHits.empty() && crossHits.front().sheet == 1 &&
                                     xd->ActiveSheet() == 0;
+                                bool searchNavigate = false;
+                                {
+                                    pent::ReaderVm searchVm;
+                                    std::wstring searchError;
+                                    if (searchVm.LoadPath(xlsx, searchError)) {
+                                        searchVm.SearchText.Set(L"第二张表");
+                                        searchVm.CommitSearch();
+                                        searchVm.NextSearchHit();
+                                        auto searchBook = pent::AsBook(searchVm.Book.Get());
+                                        auto* searchDoc = searchBook && searchBook->doc
+                                            ? dynamic_cast<pent::XlsxDocument*>(
+                                                  searchBook->doc.get()) : nullptr;
+                                        searchNavigate = searchDoc &&
+                                            searchDoc->ActiveSheet() == 1 &&
+                                            searchVm.PageIndex.Get() == 1;
+                                    }
+                                }
                                 g_fixtureNote += L", xlsx='" + xbook->doc->Format() +
                                     L"' sheets=" + std::to_wstring(xd->SheetCount()) +
                                     L" pages=" + std::to_wstring(xbook->doc->PageCount()) +
@@ -881,7 +898,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L", xlsxSwitch=" + std::to_wstring(xswitch) +
                                     L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0) +
                                     L", xlsxSearchCross=" + std::to_wstring(crossSearch) +
-                                    L"/" + std::to_wstring(crossHits.size());
+                                    L"/" + std::to_wstring(crossHits.size()) +
+                                    L", xlsxSearchNav=" + std::to_wstring(searchNavigate);
                             }
                         } else {
                             g_fixtureNote += L", xlsx failed: " + xlsxError;
