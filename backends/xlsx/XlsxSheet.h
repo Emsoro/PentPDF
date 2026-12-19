@@ -149,6 +149,8 @@ private:
 
     void LoadDxfs(XlsxPackage& pkg, const std::string& part);
     void ParseIndex(std::string_view xml, IndexState& out, bool complete) const;
+    void AppendRowSpans(std::string_view xml, uint64_t baseOffset, IndexState& out) const;
+    void ParseTailMetadata(std::string_view xml, IndexState& out) const;
     void ApplyIndex(IndexState&& state);
     void IndexWorker(XlsxPackage* pkg, std::string part);
     bool ReadXmlRange(uint64_t begin, uint64_t end, std::string& out) const;

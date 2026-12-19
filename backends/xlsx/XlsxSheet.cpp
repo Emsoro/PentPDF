@@ -569,6 +569,143 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out, bool complete)
     maxCol_ = usedMaxCol;
 }
 
+// Append the row spans from one complete-row XML slice. Offsets are relative
+// to the full worksheet, so progressive batches share the same index layout as
+// the final pass and ParseRows can read them from the mapped temp file.
+void XlsxSheet::AppendRowSpans(std::string_view xml, uint64_t baseOffset,
+                               IndexState& out) const {
+    FastXml x(xml);
+    bool inRow = false;
+    RowSpan rowSpan;
+    while (x.Next()) {
+        const auto type = x.type();
+        const std::string& name = x.name();
+        if (type == FastXml::Type::Text) continue;
+        if (type == FastXml::Type::End) {
+            if (name == "row" && inRow) {
+                rowSpan.end = baseOffset + x.tokenEnd();
+                if (rowSpan.end > rowSpan.begin) out.rows.push_back(rowSpan);
+                inRow = false;
+            }
+            continue;
+        }
+        if (name == "row") {
+            int row = out.maxRow;
+            const std::string r = x.attr("r");
+            if (!r.empty()) {
+                try { row = std::stoi(r) - 1; } catch (...) { row = out.maxRow; }
+            }
+            row = std::max(0, row);
+            out.maxRow = std::max(out.maxRow, row + 1);
+            const std::string ht = x.attr("ht");
+            if (!ht.empty()) {
+                try { out.rowHeights[row] = static_cast<float>(std::stod(ht)) * kXlsxPointToDip; }
+                catch (...) {}
+            }
+            if (BoolAttr(x.attr("hidden"))) out.hiddenRows.insert(row);
+            RowSpan span;
+            span.row = row;
+            span.begin = baseOffset + x.tokenBegin();
+            if (type == FastXml::Type::Empty) {
+                span.end = baseOffset + x.tokenEnd();
+                if (span.end > span.begin) out.rows.push_back(span);
+            } else {
+                inRow = true;
+                rowSpan = span;
+            }
+        } else if (name == "c") {
+            const std::string ref = x.attr("r");
+            int col = 0, row = 0;
+            if (ParseRef(std::string_view(ref), col, row)) {
+                out.maxRow = std::max(out.maxRow, row);
+                out.maxCol = std::max(out.maxCol, col + 1);
+            }
+        }
+    }
+    if (inRow && rowSpan.end > rowSpan.begin) out.rows.push_back(rowSpan);
+}
+
+// Metadata that follows </sheetData> (merges, filters, conditional formatting)
+// is tiny compared with the rows. Parse only that tail for the final progressive
+// index instead of re-tokenizing the whole multi-GB worksheet.
+void XlsxSheet::ParseTailMetadata(std::string_view xml, IndexState& out) const {
+    FastXml x(xml);
+    bool inRuleFormula = false;
+    std::string cfSqref;
+    size_t activeRule = static_cast<size_t>(-1);
+    CondRule* rulePtr = nullptr;
+    int usedMaxRow = out.maxRow;
+    int usedMaxCol = out.maxCol;
+    while (x.Next()) {
+        const auto type = x.type();
+        const std::string& name = x.name();
+        if (type == FastXml::Type::Text) {
+            if (inRuleFormula && rulePtr) rulePtr->formula += x.value();
+            continue;
+        }
+        if (type == FastXml::Type::End) {
+            if (name == "formula") inRuleFormula = false;
+            else if (name == "cfRule") { activeRule = static_cast<size_t>(-1); rulePtr = nullptr; }
+            continue;
+        }
+        if (name == "mergeCell") {
+            const std::string ref = x.attr("ref");
+            const size_t colon = ref.find(':');
+            int c1 = 0, r1 = 0, c2 = 0, r2 = 0;
+            if (ParseRef(std::string_view(ref).substr(0, colon == std::string::npos ? ref.size() : colon), c1, r1)) {
+                if (colon == std::string::npos) { c2 = c1; r2 = r1; }
+                else ParseRef(std::string_view(ref).substr(colon + 1), c2, r2);
+                out.merges.push_back({r1 - 1, c1, r2 - 1, c2});
+                usedMaxRow = std::max(usedMaxRow, r2);
+                usedMaxCol = std::max(usedMaxCol, c2 + 1);
+            }
+        } else if (name == "autoFilter") {
+            out.hasFilter = true;
+            out.filterRef = x.attr("ref");
+        } else if (name == "conditionalFormatting") {
+            cfSqref = x.attr("sqref");
+        } else if (name == "cfRule") {
+            CondRule rule;
+            rule.type = x.attr("type");
+            rule.op = x.attr("operator");
+            rule.text = x.attr("text");
+            rule.dxfId = x.attrInt("dxfId", -1);
+            rule.priority = x.attrInt("priority", 0);
+            rule.stopIfTrue = BoolAttr(x.attr("stopIfTrue"));
+            if (!cfSqref.empty())
+                for (const auto& r : SplitSpace(cfSqref)) ExpandRange(r, rule.ranges);
+            out.condRules.push_back(std::move(rule));
+            activeRule = out.condRules.size() - 1;
+            rulePtr = &out.condRules.back();
+            if (type == FastXml::Type::Empty) {
+                activeRule = static_cast<size_t>(-1);
+                rulePtr = nullptr;
+            }
+        } else if (name == "formula" && activeRule != static_cast<size_t>(-1)) {
+            if (!rulePtr->formula.empty()) rulePtr->formula.push_back(' ');
+            inRuleFormula = true;
+        } else if (name == "cfvo" && rulePtr) {
+            rulePtr->cfvoTypes.push_back(x.attr("type"));
+            double v = 0;
+            const std::string val = x.attr("val");
+            if (!val.empty()) { try { v = std::stod(val); } catch (...) {} }
+            rulePtr->cfvoValues.push_back(v);
+        } else if (name == "color" && rulePtr) {
+            const std::string rgb = x.attr("rgb");
+            uint32_t c = 0;
+            if (!rgb.empty()) {
+                try { c = static_cast<uint32_t>(std::stoul(rgb, nullptr, 16)); } catch (...) {}
+                if (rgb.size() != 8) c |= 0xFF000000u;
+            }
+            rulePtr->colors.push_back(c);
+        }
+    }
+    out.maxRow = std::max(out.maxRow, usedMaxRow);
+    out.maxCol = std::max(out.maxCol, usedMaxCol);
+    std::stable_sort(out.condRules.begin(), out.condRules.end(),
+                     [](const CondRule& a, const CondRule& b) { return a.priority < b.priority; });
+}
+
 // Background indexer for large worksheets: inflate the part to a temporary
 // file, publish a first-screen prefix as soon as enough rows are available,
 // then finish parsing metadata and the complete row index off the UI thread.
@@ -578,14 +715,20 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
     size_t rowEnds = 0;
     size_t scanPos = 0;
     std::string prefix;
+    IndexState partial;
+    size_t publishedRows = 0;
+    std::string rowBuffer;
+    uint64_t rowBufferBase = 0;
 
     auto publishInitial = [&](size_t end) {
         if (published || end == 0) return;
         IndexState initial;
         ParseIndex(std::string_view(prefix).substr(0, end), initial, false);
+        partial = std::move(initial);
+        publishedRows = partial.rows.size();
         FlushFileBuffers(static_cast<HANDLE>(fileWrite_));
         std::lock_guard<std::mutex> lock(stateMutex_);
-        ApplyIndex(std::move(initial));
+        ApplyIndex(IndexState(partial));
         initialReady_ = true;
         published = true;
         stateCv_.notify_all();
@@ -612,6 +755,9 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
             if (rowEnds >= kInitialPrefixRows ||
                 (prefix.size() >= kInitialPrefixLimit && rowEnds > 0)) {
                 publishInitial(scanPos);
+                rowBuffer.assign(prefix.begin() + static_cast<std::ptrdiff_t>(scanPos),
+                                 prefix.end());
+                rowBufferBase = scanPos;
                 prefix.clear();
                 prefix.shrink_to_fit();
             } else if (prefix.size() >= kInitialPrefixLimit) {
@@ -620,6 +766,30 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
                 prefix.clear();
                 scanPos = 0;
                 rowEnds = 0;
+            }
+        } else {
+            // The initial prefix is already visible. Keep a rolling buffer of
+            // complete <row> elements, extend the partial index and publish it
+            // in batches so rows arrive progressively instead of all at once
+            // when the full worksheet has been indexed.
+            rowBuffer.append(data, size);
+            const size_t lastEnd = rowBuffer.rfind("</row>");
+            if (lastEnd != std::string::npos) {
+                const size_t end = lastEnd + 6;
+                AppendRowSpans(std::string_view(rowBuffer).substr(0, end),
+                               rowBufferBase, partial);
+                rowBuffer.erase(0, end);
+                rowBufferBase += end;
+                constexpr size_t kProgressiveRows = 100000;
+                if (partial.rows.size() >= publishedRows + kProgressiveRows) {
+                    auto snapshot = std::make_unique<IndexState>(partial);
+                    {
+                        std::lock_guard<std::mutex> lock(stateMutex_);
+                        pending_ = std::move(snapshot);
+                    }
+                    publishedRows = partial.rows.size();
+                    WakeMainWindow();
+                }
             }
         }
         return true;
@@ -639,8 +809,12 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
         const char* view = mapping
             ? static_cast<const char*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0)) : nullptr;
         if (view) {
-            IndexState complete;
-            ParseIndex(std::string_view(view, static_cast<size_t>(xmlSize_)), complete, true);
+            // Complete rows were already appended incrementally; only the tail
+            // after the last row still needs parsing. This avoids a second full
+            // tokenization pass over the worksheet.
+            AppendRowSpans(rowBuffer, rowBufferBase, partial);
+            ParseTailMetadata(rowBuffer, partial);
+            IndexState complete = std::move(partial);
             {
                 std::lock_guard<std::mutex> lock(stateMutex_);
                 mappedHandle_ = mapping;
