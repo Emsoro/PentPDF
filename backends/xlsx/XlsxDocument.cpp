@@ -140,15 +140,28 @@ void XlsxDocument::RebuildVisibleRows() {
 }
 
 void XlsxDocument::SetViewport(float w, float h, float) {
-    if (w >= 2.0f) viewportW_ = w;
-    if (h >= 2.0f) viewportH_ = h;
+    const float nw = w >= 2.0f ? w : viewportW_;
+    const float nh = h >= 2.0f ? h : viewportH_;
     const XlsxSheet* sheet = Sheet();
-    rowHeight_ = sheet ? sheet->DefaultRowHeight() : 15.0f;
-    if (rowHeight_ <= 0.5f) rowHeight_ = 15.0f;
-    rowsPerPage_ = std::max(1, static_cast<int>(std::floor(viewportH_ / rowHeight_)));
-    frozenRows_ = sheet ? std::clamp(sheet->Freeze().ySplit, 0, rowsPerPage_ - 1) : 0;
-    frozenCols_ = sheet ? std::max(0, sheet->Freeze().xSplit) : 0;
-    rowsPerBand_ = std::max(1, rowsPerPage_ - frozenRows_);
+    float nhRow = sheet ? sheet->DefaultRowHeight() : 15.0f;
+    if (nhRow <= 0.5f) nhRow = 15.0f;
+    const int nPer = std::max(1, static_cast<int>(std::floor(nh / nhRow)));
+    const int nFrozenRows = sheet ? std::clamp(sheet->Freeze().ySplit, 0, nPer - 1) : 0;
+    const int nFrozenCols = sheet ? std::max(0, sheet->Freeze().xSplit) : 0;
+    const int nBand = std::max(1, nPer - nFrozenRows);
+    // The view re-publishes the viewport on every Arrange. Re-laying out only
+    // when a value actually changed keeps the rendered page cache intact.
+    if (std::fabs(nw - viewportW_) < 0.5f && std::fabs(nh - viewportH_) < 0.5f &&
+        std::fabs(nhRow - rowHeight_) < 0.01f && nPer == rowsPerPage_ &&
+        nFrozenRows == frozenRows_ && nFrozenCols == frozenCols_ && nBand == rowsPerBand_)
+        return;
+    viewportW_ = nw;
+    viewportH_ = nh;
+    rowHeight_ = nhRow;
+    rowsPerPage_ = nPer;
+    frozenRows_ = nFrozenRows;
+    frozenCols_ = nFrozenCols;
+    rowsPerBand_ = nBand;
     pageCache_.clear();
     pageText_.clear();
 }
