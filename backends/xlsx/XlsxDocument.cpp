@@ -1177,6 +1177,10 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
                 // not the whole tall merged cell.
                 spanH = std::max(lineH,
                     std::min(rect.h - 2.0f, textH + lineH * 0.5f));
+                // Bottom alignment offsets the span by rect.h - textH; the
+                // extra half-line used for wrapping/selection must not push
+                // glyphs past the cell's bottom border.
+                spanH = std::min(spanH, std::max(1.0f, rect.Bottom() - spanY - 1.0f));
                 clipWidth = innerW;
             } else {
                 // Let the alignment place the glyphs, but never past the cell's
