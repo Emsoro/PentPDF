@@ -773,8 +773,9 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     for (const auto& vc : visibleCols) {
         columnHits.push_back({wui::Rect{vc.x, 0.0f, vc.width, kXlsxColHeaderHeight},
                               vc.col});
-        result->rules.push_back(wui::Rect{vc.x + vc.width, 0.0f, 1.0f,
-                                          kXlsxColHeaderHeight});
+        auto& headerRules = vc.col < frozenCols_ ? result->frontRules : result->rules;
+        headerRules.push_back(wui::Rect{vc.x + vc.width, 0.0f, 1.0f,
+                                        kXlsxColHeaderHeight});
         const std::wstring label = ColumnName(vc.col);
         const float tw = Measure(label, headerFont, 400, L"Segoe UI", false);
         float tx = vc.x + std::max(2.0f, (vc.width - tw) * 0.5f);
@@ -793,6 +794,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         span.family = L"Segoe UI";
         span.clipWidth = std::min(std::max(tw, 1.0f), clipW);
         span.wrapText = false;
+        span.gridFrozen = vc.col < frozenCols_;
         result->spans.push_back(std::move(span));
     }
 
@@ -903,15 +905,17 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             span.strike = style.strike;
             span.clipWidth = clipWidth;
             span.wrapText = style.wrap;
+            span.gridFrozen = col < frozenCols_;
             if (style.fill) span.background = style.fill;
             result->spans.push_back(std::move(span));
 
             cursor += static_cast<int>(text.size()) + 1;
 
-            if (style.border[0]) result->rules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
-            if (style.border[1]) result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
-            if (style.border[2]) result->rules.push_back(wui::Rect{rect.Right(), rect.y, 1.0f, rect.h});
-            if (style.border[3]) result->rules.push_back(wui::Rect{rect.x, rect.Bottom(), rect.w, 1.0f});
+            auto& edgeRules = col < frozenCols_ ? result->frontRules : result->rules;
+            if (style.border[0]) edgeRules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
+            if (style.border[1]) edgeRules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
+            if (style.border[2]) edgeRules.push_back(wui::Rect{rect.Right(), rect.y, 1.0f, rect.h});
+            if (style.border[3]) edgeRules.push_back(wui::Rect{rect.x, rect.Bottom(), rect.w, 1.0f});
         }
 
         // AutoFilter dropdown marker on header cells (paint-only, not selectable).
@@ -925,6 +929,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             arrow.fontSize = 8.0f;
             arrow.color = 0xFF44546Au;
             arrow.paint = true;
+            arrow.gridFrozen = col < frozenCols_;
             result->spans.push_back(std::move(arrow));
             filterHits.push_back({wui::Rect{drawX + width - 28.0f, y, 28.0f, rh}, col});
         }
@@ -935,10 +940,11 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         // the same edge; that keeps bordered tables crisp without hiding the
         // default grid in the rest of the sheet.
         if (!covered) {
-            result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
-            result->rules.push_back(wui::Rect{rect.x, rect.Bottom(), rect.w, 1.0f});
-            result->rules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
-            result->rules.push_back(wui::Rect{rect.Right(), rect.y, 1.0f, rect.h});
+            auto& cellRules = col < frozenCols_ ? result->frontRules : result->rules;
+            cellRules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
+            cellRules.push_back(wui::Rect{rect.x, rect.Bottom(), rect.w, 1.0f});
+            cellRules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
+            cellRules.push_back(wui::Rect{rect.Right(), rect.y, 1.0f, rect.h});
         }
     };
 
@@ -964,8 +970,9 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         span.family = L"Segoe UI";
         span.clipWidth = std::max(1.0f, kXlsxRowHeaderWidth - 2.0f);
         span.wrapText = false;
+        span.gridFrozen = true;
         result->spans.push_back(std::move(span));
-        result->rules.push_back(wui::Rect{0.0f, y, kXlsxRowHeaderWidth, 1.0f});
+        result->frontRules.push_back(wui::Rect{0.0f, y, kXlsxRowHeaderWidth, 1.0f});
         rowHits.push_back({wui::Rect{0.0f, y, kXlsxRowHeaderWidth, rh}, row});
     };
 
@@ -987,14 +994,24 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         y += rh;
     }
 
-    result->rules.push_back(wui::Rect{0.0f, kXlsxColHeaderHeight, result->w, 1.0f});
-    result->rules.push_back(wui::Rect{kXlsxRowHeaderWidth, 0.0f, 1.0f, result->h});
+    const wui::Rect headerBottom{0.0f, kXlsxColHeaderHeight, result->w, 1.0f};
+    const wui::Rect gutterRight{kXlsxRowHeaderWidth, 0.0f, 1.0f, result->h};
+    result->rules.push_back(headerBottom);
+    result->frontRules.push_back(headerBottom);
+    result->rules.push_back(gutterRight);
+    result->frontRules.push_back(gutterRight);
 
     // Freeze dividers drawn above the grid.
-    if (frozenRows_ > 0)
-        result->rules.push_back(wui::Rect{0, frozenH, viewW, 2.0f});
-    if (frozenCols_ > 0)
-        result->rules.push_back(wui::Rect{kXlsxRowHeaderWidth + frozenW, 0, 2.0f, result->h});
+    if (frozenRows_ > 0) {
+        const wui::Rect divider{0, frozenH, viewW, 2.0f};
+        result->rules.push_back(divider);
+        result->frontRules.push_back(divider);
+    }
+    if (frozenCols_ > 0) {
+        const wui::Rect divider{kXlsxRowHeaderWidth + frozenW, 0, 2.0f, result->h};
+        result->rules.push_back(divider);
+        result->frontRules.push_back(divider);
+    }
 
     columnHeaderHits_[page] = std::move(columnHits);
     rowHeaderHits_[page] = std::move(rowHits);

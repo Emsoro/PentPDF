@@ -923,7 +923,7 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         const wui::Rect dest{r.x, r.y, s.w, s.h};
         const auto page = book->doc->RenderPage(box.page, scale, DeviceScale());
         if (page && page->flow) {
-            auto paintFlow = [&]() {
+            auto paintFlow = [&](int gridPass) {
                 // EPUB: no PDFium bitmap — the flow layout paints its own text.
                 ctx.FillRect(dest, wui::Color{1.0f, 1.0f, 1.0f, 1.0f});
                 // Note/sidebar frames sit behind the text.
@@ -943,14 +943,26 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                                              dest.y + image.rect.y * scale,
                                              image.rect.w * scale, image.rect.h * scale});
                 }
-                for (const auto& rule : page->rules) {
-                    ctx.FillRect(wui::Rect{dest.x + rule.x * scale, dest.y + rule.y * scale,
-                                           std::max(1.0f, rule.w * scale),
-                                           std::max(1.0f, rule.h * scale)},
-                                 wui::Color{0.72f, 0.74f, 0.78f, 1.0f});
+                auto paintRules = [&](const std::vector<wui::Rect>& rules) {
+                    for (const auto& rule : rules) {
+                        ctx.FillRect(wui::Rect{dest.x + rule.x * scale, dest.y + rule.y * scale,
+                                               std::max(1.0f, rule.w * scale),
+                                               std::max(1.0f, rule.h * scale)},
+                                     wui::Color{0.72f, 0.74f, 0.78f, 1.0f});
+                    }
+                };
+                if (gridPass == 2) {
+                    paintRules(page->frontRules);
+                } else if (gridPass == 1) {
+                    paintRules(page->rules);
+                } else {
+                    paintRules(page->rules);
+                    paintRules(page->frontRules);
                 }
                 for (const auto& span : page->spans) {
                     if (!span.paint) continue;
+                    if (gridPass == 1 && span.gridFrozen) continue;
+                    if (gridPass == 2 && !span.gridFrozen) continue;
                     // Draw into the rest of the line, not into the tightly measured
                     // span box: DWrite word-wraps at the rect edge, and a rounded
                     // measurement would push the last word onto a second line inside
@@ -1006,22 +1018,22 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                         // clip them at its edge so their glyphs never show through
                         // transparent frozen cells.
                         ctx.PushClip(rightClip);
-                        paintFlow();
+                        paintFlow(1);
                         ctx.PopClip();
                         // Opaque panel first, then the frozen columns on top.
                         ctx.FillRect(leftClip, wui::Color{1.0f, 1.0f, 1.0f, 1.0f});
                         ctx.PushClip(leftClip);
-                        paintFlow();
+                        paintFlow(2);
                         ctx.PopClip();
                         ctx.PopClip();
                     } else {
                         ctx.PushClip(viewClip);
-                        paintFlow();
+                        paintFlow(0);
                         ctx.PopClip();
                     }
                 }
             } else {
-                paintFlow();
+                paintFlow(0);
             }
         } else if (page && page->bitmap.Valid()) {
             ctx.DrawBitmap(&page->bitmap, dest);

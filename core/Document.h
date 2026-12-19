@@ -38,6 +38,9 @@ struct TextSpan {
     // cells use it so text cannot spill over neighbouring cells.
     float clipWidth = 0;
     bool wrapText = false;
+    // Spreadsheet: this span belongs to the fixed left panel (row numbers or
+    // frozen columns) and is painted in the foreground pass.
+    bool gridFrozen = false;
 };
 
 // A picture that sits in a reflowable text flow. The bitmap is decoded once and
@@ -60,6 +63,9 @@ struct Page {
     std::vector<TextSpan> spans;
     std::vector<PageImage> images;
     std::vector<wui::Rect> rules; // 1px table borders / separators
+    // Spreadsheet rules owned by the fixed left panel; painted after the
+    // scrolling cells so they sit on top of them.
+    std::vector<wui::Rect> frontRules;
     std::vector<PageBox> boxes;   // note/sidebar frames, painted under the text
     float w = 0;           // page width in points
     float h = 0;           // page height in points
