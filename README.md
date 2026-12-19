@@ -42,7 +42,7 @@ pwsh -File build.ps1 debug            # WAML 从磁盘读，改界面免重编
 pwsh -File build.ps1 clean
 ```
 
-产物：`build\PentPDF.exe`。只依赖 Windows 系统 DLL，无 `pdfium.dll`。
+产物：`build\PentPDF.exe`。只依赖 Windows 系统 DLL，无 `pdfium.dll`。构建脚本会先关闭当前输出目录下正在运行的 `PentPDF.exe`，避免链接时文件被占用。
 
 编译缓存：检测到 [ccache](https://ccache.dev)（`winget install Ccache.Ccache`）时自动启用，缓存目录默认 `.\.ccache`（可用 `-CcacheDir` 或 `CCACHE_DIR` 指定，容量上限默认 5G 可用 `CCACHE_MAXSIZE` 覆盖），`-Clean` 不会清空缓存；启用时调试信息改用 `/Z7`（写入 obj）以便缓存，构建结束打印命中统计。`-NoCcache` 可临时禁用。
 

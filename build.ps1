@@ -48,6 +48,21 @@ $DepsDir = Join-Path $ProjectDir 'third_party\cache'
 
 if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $ProjectDir 'build' }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
+
+# Link cannot overwrite the exe while it is running. Close this output's
+# process up front so a rebuild always produces the current code.
+$TargetExe = Join-Path $OutDir 'PentPDF.exe'
+$running = @(Get-CimInstance Win32_Process -Filter "Name='PentPDF.exe'" |
+    Where-Object { $_.ExecutablePath -and
+        [string]::Equals($_.ExecutablePath, $TargetExe, [StringComparison]::OrdinalIgnoreCase) })
+if ($running.Count -gt 0) {
+    Write-Host "Closing running PentPDF.exe before build..." -ForegroundColor DarkGray
+    foreach ($proc in $running) {
+        Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+        Wait-Process -Id $proc.ProcessId -Timeout 5 -ErrorAction SilentlyContinue
+    }
+}
+
 if ($Clean -or $Target -eq 'clean') {
     if (Test-Path -LiteralPath $OutDir) { Remove-Item -LiteralPath $OutDir -Recurse -Force }
     if ($Target -eq 'clean') { return }

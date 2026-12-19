@@ -914,6 +914,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                                             cellRow, cellCol).empty() &&
                                     !xd->GridSelectionText(1, cellRow, cellCol,
                                                            cellRow, cellCol).empty();
+                                bool dataRowBoundary = false;
+                                if (cellHit) {
+                                    const auto cells = xd->GridSelectionRects(
+                                        1, cellRow, cellCol, cellRow, cellCol);
+                                    if (!cells.empty()) {
+                                        const auto& r = cells.front();
+                                        dataRowBoundary =
+                                            xd->GridRowBoundaryAt(
+                                                1, wui::Point{r.x + r.w * 0.5f, r.Bottom()}) ==
+                                            cellRow;
+                                    }
+                                }
                                 const float rowH0 = xd->GridRowHeight(1);
                                 const bool rowResize =
                                     xd->SetGridRowHeight(1, rowH0 + 20.0f) &&
@@ -961,6 +973,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L", xlsxColResize=" + std::to_wstring(colResize) +
                                     L", xlsxColAutoFit=" + std::to_wstring(colAutoFit) +
                                     L", xlsxCellSelect=" + std::to_wstring(cellSelection) +
+                                    L", xlsxRowBoundary=" + std::to_wstring(dataRowBoundary) +
                                     L", xlsxRowResize=" + std::to_wstring(rowResize) +
                                     L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0) +
                                     L", xlsxSearchCross=" + std::to_wstring(crossSearch) +
@@ -1105,6 +1118,39 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                 std::to_wstring(hasValue && filtered && cleared) +
                                 L", xlsxFreezeUI=" +
                                 std::to_wstring(freezeRows && freezeCols && unfreeze);
+                        }
+                        if (std::wstring(label) == L"xlsxChipInterrupts" && probeXlsx) {
+                            auto d6 = [](const std::shared_ptr<pent::Page>& p) -> const pent::TextSpan* {
+                                if (!p) return nullptr;
+                                for (const auto& sp : p->spans)
+                                    if (sp.text.find(L"Interrupt valid ID during") !=
+                                        std::wstring::npos) return &sp;
+                                return nullptr;
+                            };
+                            auto cell = [&]() {
+                                const auto cells = probeXlsx->GridSelectionRects(1, 5, 3, 5, 3);
+                                return cells.empty() ? wui::Rect{} : cells.front();
+                            };
+                            const auto page0 = probeBook->doc->RenderPage(1, 1.0f, 1.0f);
+                            const auto before = d6(page0);
+                            const wui::Rect cell0 = cell();
+                            const float y0 = before ? before->rect.y : -1.0f;
+                            const float rowH = probeXlsx->GridRowHeight(5);
+                            const bool resized = probeXlsx->SetGridRowHeight(5, rowH + 30.0f);
+                            const auto page1 = probeBook->doc->RenderPage(1, 1.0f, 1.0f);
+                            const auto after = d6(page1);
+                            const wui::Rect cell1 = cell();
+                            // Short row clips at the row border; growing it restores
+                            // the full DWrite-measured block at the cell's lower edge.
+                            const bool shortTop = before && y0 < cell0.y + 2.0f;
+                            const float fullH = after ? 3.0f * after->fontSize * 1.33f : 0.0f;
+                            const bool tallBottom = after &&
+                                after->rect.y > y0 + 5.0f &&
+                                after->rect.h >= fullH - 1.0f &&
+                                after->rect.Bottom() >= cell1.Bottom() - 3.0f &&
+                                after->rect.Bottom() <= cell1.Bottom() + 0.5f;
+                            g_fixtureNote += L", chipD6=" +
+                                std::to_wstring(resized && shortTop && tallBottom);
                         }
                     };
                     probeWorkbook(L"sample1.xlsx", L"xlsxSample1", nullptr);

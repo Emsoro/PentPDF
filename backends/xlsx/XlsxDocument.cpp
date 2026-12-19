@@ -4,6 +4,8 @@
 #include "Widget.h" // TextSystem
 
 #include <windows.h>
+#include <dwrite.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <chrono>
@@ -14,6 +16,40 @@
 
 namespace pent {
 namespace {
+
+using Microsoft::WRL::ComPtr;
+
+// DirectWrite is the only source that knows how a font actually wraps at a
+// given width. Guessing from total paragraph width undercounts ragged lines,
+// which makes the paint layer centre a too-short layout and clip both ends.
+float WrappedTextHeight(const std::wstring& text, float size, int weight,
+                        const std::wstring& family, bool italic, float width) {
+    static ComPtr<IDWriteFactory> factory = [] {
+        ComPtr<IDWriteFactory> created;
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+                                       __uuidof(IDWriteFactory),
+                                       reinterpret_cast<IUnknown**>(created.GetAddressOf()))))
+            return ComPtr<IDWriteFactory>{};
+        return created;
+    }();
+    if (!factory) return 0.0f;
+    ComPtr<IDWriteTextFormat> format;
+    if (FAILED(factory->CreateTextFormat(
+            family.empty() ? L"Segoe UI" : family.c_str(), nullptr,
+            static_cast<DWRITE_FONT_WEIGHT>(wui::FontWeightToDWrite(weight)),
+            italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, size, L"", format.GetAddressOf())))
+        return 0.0f;
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(factory->CreateTextLayout(text.c_str(),
+                                         static_cast<UINT32>(text.size()),
+                                         format.Get(), width, 10000.0f,
+                                         layout.GetAddressOf())))
+        return 0.0f;
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(layout->GetMetrics(&metrics))) return 0.0f;
+    return metrics.height;
+}
 
 constexpr size_t kMaxCachedPages = 16;
 constexpr float kXlsxRowHeaderWidth = 52.0f;
@@ -412,11 +448,41 @@ int XlsxDocument::GridRowHeaderAt(int page, const wui::Point& pagePoint) const {
 }
 
 int XlsxDocument::GridRowBoundaryAt(int page, const wui::Point& pagePoint) const {
+    SyncSheetState();
     const auto it = rowHeaderHits_.find(page);
-    if (it == rowHeaderHits_.end()) return -1;
-    for (const auto& [rect, row] : it->second) {
-        if (pagePoint.x < rect.x || pagePoint.x > rect.Right()) continue;
-        if (std::fabs(pagePoint.y - rect.Bottom()) <= 4.0f) return row;
+    if (it != rowHeaderHits_.end()) {
+        for (const auto& [rect, row] : it->second) {
+            if (pagePoint.x < rect.x || pagePoint.x > rect.Right()) continue;
+            if (std::fabs(pagePoint.y - rect.Bottom()) <= 4.0f) return row;
+        }
+    }
+    // The row-number gutter is not the only place users drag a row edge: the
+    // bottom border of a data cell is the natural target too. Walk the same
+    // row geometry used by GridCellAt so a drag inside the sheet also resizes.
+    if (pagePoint.x < kXlsxRowHeaderWidth || pagePoint.y < kXlsxColHeaderHeight)
+        return -1;
+    const XlsxSheet* sheet = Sheet();
+    if (!sheet || page < 1 || page > PageCount() ||
+        pagePoint.x > GridWidth(1.0f)) return -1;
+    const auto rowHeightOf = [&](int row) {
+        const float h = sheet->RowHeight(row);
+        return h > 0.5f ? h : rowHeight_;
+    };
+    const int rowBegin = (page - 1) * rowsPerBand_;
+    const int scrollStart = ScrollStart();
+    const int rowEnd = std::min<int>(rowBegin + rowsPerBand_,
+                                     static_cast<int>(visibleRows_.size()) - scrollStart);
+    float y = kXlsxColHeaderHeight;
+    auto atBottom = [&](int row, float rh) {
+        if (std::fabs(pagePoint.y - (y + rh)) <= 4.0f) return true;
+        y += rh;
+        return false;
+    };
+    for (int fr = 0; fr < frozenRows_; ++fr)
+        if (atBottom(fr, rowHeightOf(fr))) return fr;
+    for (int vr = rowBegin; vr < rowEnd; ++vr) {
+        const int row = visibleRows_[static_cast<size_t>(scrollStart + vr)];
+        if (atBottom(row, rowHeightOf(row))) return row;
     }
     return -1;
 }
@@ -1132,10 +1198,13 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             const float tw = Measure(text, style.size, style.bold ? 700 : 400,
                                      family, style.italic);
             const float pad = 2.0f;
+            const float bottomPad = 2.0f; // room for DWrite descenders at the cell border
             float tx = rect.x + pad;
             if (style.hAlign == 1) tx = rect.x + std::max(pad, (rect.w - tw) * 0.5f);
             else if (style.hAlign == 2) tx = rect.x + std::max(pad, rect.w - tw - pad);
-            const float lineH = style.size * 1.3f;
+            const float lineH = wui::TextSystem::Get()
+                ? wui::TextSystem::Get()->LineHeight(style.size, family)
+                : style.size * 1.3f;
             float ty = rect.y + std::max(1.0f, (rect.h - lineH) * 0.5f);
             if (style.vAlign == 0) ty = rect.y + 1.0f;
             else if (style.vAlign == 2) ty = rect.y + std::max(1.0f, rect.h - lineH - 1.0f);
@@ -1147,41 +1216,82 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             float clipWidth = 0.0f;
             if (style.wrap) {
                 const float innerW = std::max(1.0f, rect.w - pad * 2.0f);
-                const float weight = style.bold ? 700.0f : 400.0f;
+                const int weight = style.bold ? 700 : 400;
+                // Fallback when DirectWrite cannot measure: simulate word
+                // wrapping. Dividing total paragraph width by column width
+                // undercounts ragged lines, so count words greedily here.
+                const float spaceW = Measure(L" ", style.size, weight, family, style.italic);
+                auto wrappedLines = [&](const std::wstring& paragraph) -> float {
+                    if (paragraph.empty()) return 1.0f;
+                    float lines = 1.0f;
+                    float used = 0.0f;
+                    size_t at = 0;
+                    while (at < paragraph.size()) {
+                        while (at < paragraph.size() && paragraph[at] == L' ') ++at;
+                        if (at >= paragraph.size()) break;
+                        size_t end = at;
+                        while (end < paragraph.size() && paragraph[end] != L' ') ++end;
+                        const std::wstring word = paragraph.substr(at, end - at);
+                        const float wordW = Measure(word, style.size, weight, family, style.italic);
+                        if (wordW > innerW) {
+                            if (used > 0.0f) { lines += 1.0f; used = 0.0f; }
+                            float acc = 0.0f;
+                            for (wchar_t ch : word) {
+                                const float chW = Measure(std::wstring(1, ch), style.size,
+                                                          weight, family, style.italic);
+                                if (acc > 0.0f && acc + chW > innerW) {
+                                    lines += 1.0f;
+                                    acc = 0.0f;
+                                }
+                                acc += chW;
+                            }
+                            used = acc;
+                        } else {
+                            const float need = (used > 0.0f ? spaceW : 0.0f) + wordW;
+                            if (used > 0.0f && used + need > innerW) {
+                                lines += 1.0f;
+                                used = wordW;
+                            } else {
+                                used += need;
+                            }
+                        }
+                        at = end;
+                    }
+                    return lines;
+                };
                 float lineCount = 0.0f;
                 size_t at = 0;
                 while (at <= text.size()) {
                     const size_t next = text.find(L'\n', at);
                     const size_t end = next == std::wstring::npos ? text.size() : next;
-                    if (end == at) {
-                        lineCount += 1.0f;
-                    } else {
-                        const std::wstring paragraph = text.substr(at, end - at);
-                        const float pw = Measure(paragraph, style.size,
-                                                 static_cast<int>(weight), family, style.italic);
-                        lineCount += std::max(1.0f, std::ceil((pw + 1.0f) / innerW));
-                    }
+                    lineCount += wrappedLines(text.substr(at, end - at));
                     if (next == std::wstring::npos) break;
                     at = next + 1;
                 }
-                const float textH = std::max(lineH, lineCount * lineH);
-                float offset = 1.0f;
-                if (style.vAlign == 1 && rect.h > textH + 2.0f)
-                    offset = (rect.h - textH) * 0.5f;
-                else if (style.vAlign == 2 && rect.h > textH + 2.0f)
-                    offset = rect.h - textH - 1.0f;
+                float textH = WrappedTextHeight(text, style.size, weight, family,
+                                                style.italic, innerW);
+                if (textH <= 0.0f) textH = std::max(lineH, lineCount * lineH);
+                // D2D centres a text layout vertically in its rect. Give the
+                // span the full wrapped height plus a small gap on each side,
+                // then place that span at the requested edge of the cell.
+                const float wrapH = textH + bottomPad * 2.0f;
                 spanX = rect.x + pad;
-                spanY = rect.y + std::max(1.0f, offset);
                 spanW = innerW;
-                // Keep the selection/highlight box around the wrapped text block,
-                // not the whole tall merged cell.
-                spanH = std::max(lineH,
-                    std::min(rect.h - 2.0f, textH + lineH * 0.5f));
-                // Bottom alignment offsets the span by rect.h - textH; the
-                // extra half-line used for wrapping/selection must not push
-                // glyphs past the cell's bottom border.
-                spanH = std::min(spanH, std::max(1.0f, rect.Bottom() - spanY - 1.0f));
                 clipWidth = innerW;
+                if (rect.h >= wrapH) {
+                    spanH = wrapH;
+                    if (style.vAlign == 1)
+                        spanY = rect.y + (rect.h - spanH) * 0.5f;
+                    else if (style.vAlign == 2)
+                        spanY = rect.Bottom() - spanH;
+                    else
+                        spanY = rect.y + bottomPad;
+                } else {
+                    // Row is still too short: clip at the row border instead of
+                    // letting a taller centred layout spill into the next row.
+                    spanH = rect.h;
+                    spanY = rect.y;
+                }
             } else {
                 // Let the alignment place the glyphs, but never past the cell's
                 // right edge (the sample workbooks otherwise overlap the next
