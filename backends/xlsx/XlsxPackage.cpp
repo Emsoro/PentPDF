@@ -29,12 +29,6 @@ int HexDigit(char c) {
     return -1;
 }
 
-void CollectText(const pugi::xml_node& node, std::string& out) {
-    if (!node) return;
-    if (NodeIs(node, "t")) { out += node.text().get(); return; }
-    for (pugi::xml_node c = node.first_child(); c; c = c.next_sibling()) CollectText(c, out);
-}
-
 } // namespace
 
 std::string XlsxPackage::Resolve(const std::string& part, const std::string& target) const {
@@ -200,12 +194,39 @@ const std::vector<std::string>& XlsxPackage::SharedStrings() {
     sharedStringsLoaded_ = true;
     const std::string part = SharedStringsPart();
     if (part.empty() || !zip_.Has(part)) return sharedStrings_;
-    pugi::xml_node root = Xml(part);
-    for (pugi::xml_node si = root.first_child(); si; si = si.next_sibling()) {
-        if (!NodeIs(si, "si")) continue;
-        std::string text;
-        CollectText(si, text);
-        sharedStrings_.push_back(std::move(text));
+
+    // Walk sharedStrings.xml with the streaming tokenizer instead of caching a
+    // pugixml DOM. Large workbooks can have a very large string table; keeping
+    // one compact UTF-8 copy is much cheaper than a node per run element.
+    std::string xml;
+    std::wstring error;
+    if (!zip_.Read(part, xml, error)) return sharedStrings_;
+    FastXml x(xml);
+    bool inItem = false;
+    std::string current;
+    while (x.Next()) {
+        const auto type = x.type();
+        const std::string& name = x.name();
+        if (type == FastXml::Type::Text) {
+            if (inItem) current += x.value();
+            continue;
+        }
+        if (type == FastXml::Type::End) {
+            if (name == "si" && inItem) {
+                sharedStrings_.push_back(std::move(current));
+                current.clear();
+                inItem = false;
+            }
+            continue;
+        }
+        if (name == "si") {
+            if (type == FastXml::Type::Empty) {
+                sharedStrings_.emplace_back();
+            } else {
+                inItem = true;
+                current.clear();
+            }
+        }
     }
     return sharedStrings_;
 }
