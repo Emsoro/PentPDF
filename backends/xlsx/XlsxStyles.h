@@ -29,7 +29,7 @@ struct XlsxCellStyle {
     int numFmtId = 0;
     std::string formatCode;
     int hAlign = 0;                // 0 left/general, 1 center, 2 right
-    int vAlign = 0;                // 0 top, 1 center, 2 bottom
+    int vAlign = 2;                // 0 top, 1 center, 2 bottom (Excel default)
     bool wrap = false;
     bool border[4] = {false, false, false, false}; // L T R B
     uint32_t borderColor[4] = {0, 0, 0, 0};
@@ -61,7 +61,7 @@ private:
     struct Fill { uint32_t fg = 0; };
     struct Xf {
         int fontId = 0, fillId = 0, borderId = 0, numFmtId = 0;
-        int hAlign = 0, vAlign = 0;
+        int hAlign = 0, vAlign = 2;
         bool wrap = false;
     };
     struct Border {

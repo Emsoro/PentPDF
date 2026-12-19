@@ -869,6 +869,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                         if (s.index < 0 && s.text == L"A") headerLetters = true;
                                         if (s.index < 0 && s.text == L"1") headerNumbers = true;
                                     }
+                                    for (const auto& frame : xpage->boxes)
+                                        if (frame.fill && frame.fill != 0xFFF1F3F5u) ++filled;
                                 }
                                 size_t gridLines = 0;
                                 if (xpage)
@@ -912,6 +914,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                                             cellRow, cellCol).empty() &&
                                     !xd->GridSelectionText(1, cellRow, cellCol,
                                                            cellRow, cellCol).empty();
+                                const float rowH0 = xd->GridRowHeight(1);
+                                const bool rowResize =
+                                    xd->SetGridRowHeight(1, rowH0 + 20.0f) &&
+                                    std::fabs(xd->GridRowHeight(1) - (rowH0 + 20.0f)) < 0.5f;
                                 const auto crossHits = xd->SearchAll(L"第二张表");
                                 const bool crossSearch =
                                     !crossHits.empty() && crossHits.front().sheet == 1 &&
@@ -955,6 +961,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L", xlsxColResize=" + std::to_wstring(colResize) +
                                     L", xlsxColAutoFit=" + std::to_wstring(colAutoFit) +
                                     L", xlsxCellSelect=" + std::to_wstring(cellSelection) +
+                                    L", xlsxRowResize=" + std::to_wstring(rowResize) +
                                     L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0) +
                                     L", xlsxSearchCross=" + std::to_wstring(crossSearch) +
                                     L"/" + std::to_wstring(crossHits.size()) +
@@ -978,14 +985,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             bool containsFill = false, filterArrow = false;
                             if (fp) {
                                 for (const auto& s : fp->spans) {
-                                    if (s.background) anyFill = true;
+                                    if (s.index < 0 && s.text == L"\u25BE") filterArrow = true;
+                                }
+                                for (const auto& frame : fp->boxes) {
+                                    if (!frame.fill || frame.fill == 0xFFF1F3F5u) continue;
+                                    anyFill = true;
                                     // A blended 3-colour scale: red/green endpoints or
                                     // an intermediate value between them.
-                                    const uint32_t bg = s.background;
-                                    if (bg == 0xFFF8696Bu) scaleRed = true;
-                                    if (bg == 0xFF63BE7Bu) scaleGreen = true;
-                                    if (bg == 0xFFDDEBF7u) containsFill = true;
-                                    if (s.index < 0 && s.text == L"\u25BE") filterArrow = true;
+                                    if (frame.fill == 0xFFF8696Bu) scaleRed = true;
+                                    if (frame.fill == 0xFF63BE7Bu) scaleGreen = true;
+                                    if (frame.fill == 0xFFDDEBF7u) containsFill = true;
                                 }
                             }
                             g_fixtureNote += L", xlsxFreeze=" + std::to_wstring(fd && fd->HasFreeze()) +
@@ -1247,8 +1256,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             if (lpage) {
                                 for (const auto& span : lpage->spans) {
                                     if (span.index >= 0) ltext += span.text + L'\t';
-                                    if (span.background == 0xFFFFC7CEu) highlight = true;
                                 }
+                                for (const auto& frame : lpage->boxes)
+                                    if (frame.fill == 0xFFFFC7CEu) highlight = true;
                             }
                             for (int p = 1; p <= pages; p += 4)
                                 sbook->doc->RenderPage(p, 1.0f, 1.0f);

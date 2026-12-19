@@ -1350,18 +1350,33 @@ void DocumentView::RefreshGridColumns() {
 
 wui::PointerCursor DocumentView::Cursor() const {
     if (colResize_ >= 0) return wui::PointerCursor::HorizontalResize;
+    if (rowResize_ >= 0) return wui::PointerCursor::VerticalResize;
     return wui::PointerCursor::Default;
 }
 
 wui::PointerCursor DocumentView::CursorAt(const wui::Point& local) const {
     if (colResize_ >= 0) return wui::PointerCursor::HorizontalResize;
+    if (rowResize_ >= 0) return wui::PointerCursor::VerticalResize;
     auto book = CurrentBook();
     if (!book || !book->doc || !book->doc->IsGrid()) return wui::PointerCursor::Default;
-    const PageBox* chrome = ChromeBox();
-    if (!chrome || !chrome->rect.Contains(local)) return wui::PointerCursor::Default;
-    const_cast<IDocument*>(book->doc.get())->RenderPage(chrome->page, ViewScale(), DeviceScale());
-    if (book->doc->GridColumnBoundaryAt(chrome->page, ToPagePoint(local, *chrome)) >= 0)
-        return wui::PointerCursor::HorizontalResize;
+    auto classify = [&](const PageBox& box) -> wui::PointerCursor {
+        auto* doc = const_cast<IDocument*>(book->doc.get());
+        doc->RenderPage(box.page, ViewScale(), DeviceScale());
+        const wui::Point pt = ToPagePoint(local, box);
+        if (doc->GridColumnBoundaryAt(box.page, pt) >= 0)
+            return wui::PointerCursor::HorizontalResize;
+        if (doc->GridRowBoundaryAt(box.page, pt) >= 0)
+            return wui::PointerCursor::VerticalResize;
+        return wui::PointerCursor::Default;
+    };
+    if (const PageBox* chrome = ChromeBox(); chrome && chrome->rect.Contains(local))
+        return classify(*chrome);
+    const float gridChrome = book->doc->GridChromeHeight() * ViewScale();
+    for (const auto& box : boxes_) {
+        if (box.chrome || !box.rect.Contains(local)) continue;
+        if (local.y < box.rect.y + gridChrome) continue;
+        return classify(box);
+    }
     return wui::PointerCursor::Default;
 }
 
@@ -1519,6 +1534,14 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
                     colResizeStartWidth_ = book->doc->GridColumnWidth(boundary);
                     return;
                 }
+                const int rowBoundary =
+                    book->doc->GridRowBoundaryAt(chrome->page, pt);
+                if (rowBoundary >= 0) {
+                    rowResize_ = rowBoundary;
+                    rowResizeStartY_ = local.y;
+                    rowResizeStartHeight_ = book->doc->GridRowHeight(rowBoundary);
+                    return;
+                }
                 const int col = book->doc->GridFilterArrowAt(chrome->page, pt);
                 if (col >= 0) {
                     ShowFilterMenu(local, col);
@@ -1561,6 +1584,20 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
         if (box.chrome) continue;
         if (!box.rect.Contains(local)) continue;
         if (IsGridDoc() && local.y < box.rect.y + gridChrome) continue;
+        if (IsGridDoc()) {
+            auto book = CurrentBook();
+            if (book && book->doc) {
+                book->doc->RenderPage(box.page, ViewScale(), DeviceScale());
+                const wui::Point pt = ToPagePoint(local, box);
+                const int rowBoundary = book->doc->GridRowBoundaryAt(box.page, pt);
+                if (rowBoundary >= 0) {
+                    rowResize_ = rowBoundary;
+                    rowResizeStartY_ = local.y;
+                    rowResizeStartHeight_ = book->doc->GridRowHeight(rowBoundary);
+                    return;
+                }
+            }
+        }
         if (tool == 1) { // Pan
             panning_ = true;
             lastPointer_ = local;
@@ -1607,6 +1644,20 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
 }
 
 void DocumentView::OnPointerMove(const wui::Point& local) {
+    if (rowResize_ >= 0) {
+        auto book = CurrentBook();
+        if (book && book->doc) {
+            const float height = std::clamp(
+                rowResizeStartHeight_ + (local.y - rowResizeStartY_) /
+                                             std::max(0.1f, ViewScale()),
+                8.0f, 600.0f);
+            if (std::fabs(height - book->doc->GridRowHeight(rowResize_)) > 0.25f &&
+                book->doc->SetGridRowHeight(rowResize_, height)) {
+                RefreshGrid(false);
+            }
+        }
+        return;
+    }
     if (colResize_ >= 0) {
         auto book = CurrentBook();
         if (book && book->doc) {
@@ -1706,6 +1757,7 @@ void DocumentView::OnPointerMove(const wui::Point& local) {
 }
 
 void DocumentView::OnPointerUp(const wui::Point& local) {
+    if (rowResize_ >= 0) { rowResize_ = -1; return; }
     if (colResize_ >= 0) { colResize_ = -1; return; }
     if (hscrollDragging_) { hscrollDragging_ = false; return; }
     if (scrollbarDragging_) { scrollbarDragging_ = false; return; }

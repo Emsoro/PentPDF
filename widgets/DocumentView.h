@@ -127,6 +127,9 @@ private:
     int colResize_ = -1;
     float colResizeStartX_ = 0.0f;
     float colResizeStartWidth_ = 0.0f;
+    int rowResize_ = -1;
+    float rowResizeStartY_ = 0.0f;
+    float rowResizeStartHeight_ = 0.0f;
     wui::Point lastPointer_{0, 0};
     bool writing_ = false;
     bool inkActive_ = false;                 // a freehand stroke is being drawn

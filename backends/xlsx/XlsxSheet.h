@@ -90,6 +90,7 @@ public:
     float ColWidth(int col) const;         // points
     void SetColumnWidth(int col, float width);
     float RowHeight(int row) const;        // points
+    void SetRowHeight(int row, float height);
     bool RowHidden(int row) const;
     bool ColHidden(int col) const;
 
@@ -177,6 +178,7 @@ private:
     std::vector<ColDef> cols_;
     std::map<int, float> colWidthOverrides_;
     std::map<int, float> rowHeights_;
+    std::map<int, float> rowHeightOverrides_;
     std::set<int> hiddenRows_;
     std::vector<MergeRange> merges_;
     std::vector<CondRule> condRules_;

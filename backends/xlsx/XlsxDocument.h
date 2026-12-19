@@ -64,12 +64,15 @@ public:
     size_t CachedRowBlockCount() const;
     int GridColumnHeaderAt(int page, const wui::Point& pagePoint) const override;
     int GridRowHeaderAt(int page, const wui::Point& pagePoint) const override;
+    int GridRowBoundaryAt(int page, const wui::Point& pagePoint) const override;
     int GridFilterArrowAt(int page, const wui::Point& pagePoint) const override;
     float GridChromeHeight() const override;
     float GridFrozenWidth() const override;
     float GridColumnWidth(int col) const override;
     int GridColumnBoundaryAt(int page, const wui::Point& pagePoint) const override;
     bool SetGridColumnWidth(int col, float width) override;
+    float GridRowHeight(int row) const override;
+    bool SetGridRowHeight(int row, float height) override;
     bool AutoFitGridColumn(int col) override;
     bool GridCellAt(int page, const wui::Point& pagePoint, int& row, int& col) const override;
     std::vector<wui::Rect> GridSelectionRects(int page, int row1, int col1,

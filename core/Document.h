@@ -207,6 +207,9 @@ public:
     virtual float GridColumnWidth(int) const { return 0.0f; }
     virtual int GridColumnBoundaryAt(int, const wui::Point&) const { return -1; }
     virtual bool SetGridColumnWidth(int, float) { return false; }
+    virtual float GridRowHeight(int) const { return 0.0f; }
+    virtual int GridRowBoundaryAt(int, const wui::Point&) const { return -1; }
+    virtual bool SetGridRowHeight(int, float) { return false; }
     virtual bool AutoFitGridColumn(int) { return false; }
     virtual bool GridCellAt(int, const wui::Point&, int&, int&) const { return false; }
     virtual std::vector<wui::Rect> GridSelectionRects(int, int, int, int, int) const { return {}; }

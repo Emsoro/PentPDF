@@ -148,6 +148,7 @@ void XlsxSheet::Close() {
     cols_.clear();
     colWidthOverrides_.clear();
     rowHeights_.clear();
+    rowHeightOverrides_.clear();
     hiddenRows_.clear();
     merges_.clear();
     condRules_.clear();
@@ -1068,8 +1069,15 @@ void XlsxSheet::SetColumnWidth(int col, float width) {
 }
 
 float XlsxSheet::RowHeight(int row) const {
+    const auto overrideIt = rowHeightOverrides_.find(row);
+    if (overrideIt != rowHeightOverrides_.end()) return overrideIt->second;
     auto it = rowHeights_.find(row);
     return it == rowHeights_.end() ? defaultRowH_ : it->second;
+}
+
+void XlsxSheet::SetRowHeight(int row, float height) {
+    if (row < 0) return;
+    rowHeightOverrides_[row] = std::max(0.0f, height);
 }
 
 bool XlsxSheet::RowHidden(int row) const { return hiddenRows_.count(row) != 0; }

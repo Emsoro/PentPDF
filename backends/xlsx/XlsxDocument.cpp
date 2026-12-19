@@ -411,6 +411,16 @@ int XlsxDocument::GridRowHeaderAt(int page, const wui::Point& pagePoint) const {
     return -1;
 }
 
+int XlsxDocument::GridRowBoundaryAt(int page, const wui::Point& pagePoint) const {
+    const auto it = rowHeaderHits_.find(page);
+    if (it == rowHeaderHits_.end()) return -1;
+    for (const auto& [rect, row] : it->second) {
+        if (pagePoint.x < rect.x || pagePoint.x > rect.Right()) continue;
+        if (std::fabs(pagePoint.y - rect.Bottom()) <= 4.0f) return row;
+    }
+    return -1;
+}
+
 int XlsxDocument::GridFilterArrowAt(int page, const wui::Point& pagePoint) const {
     const auto it = filterArrowHits_.find(page);
     if (it == filterArrowHits_.end()) return -1;
@@ -446,6 +456,11 @@ float XlsxDocument::GridColumnWidth(int col) const {
     return sheet && col >= 0 ? sheet->ColWidth(col) : 0.0f;
 }
 
+float XlsxDocument::GridRowHeight(int row) const {
+    const XlsxSheet* sheet = Sheet();
+    return sheet && row >= 0 ? sheet->RowHeight(row) : 0.0f;
+}
+
 int XlsxDocument::GridColumnBoundaryAt(int page, const wui::Point& pagePoint) const {
     const auto it = columnHeaderHits_.find(page);
     if (it == columnHeaderHits_.end()) return -1;
@@ -460,6 +475,14 @@ bool XlsxDocument::SetGridColumnWidth(int col, float width) {
     XlsxSheet* sheet = Sheet();
     if (!sheet || col < 0 || col >= sheet->MaxCol()) return false;
     sheet->SetColumnWidth(col, std::clamp(width, 16.0f, 900.0f));
+    ClearPageCache();
+    return true;
+}
+
+bool XlsxDocument::SetGridRowHeight(int row, float height) {
+    XlsxSheet* sheet = Sheet();
+    if (!sheet || row < 0 || row >= sheet->MaxRow()) return false;
+    sheet->SetRowHeight(row, std::clamp(height, 8.0f, 600.0f));
     ClearPageCache();
     return true;
 }
