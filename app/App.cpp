@@ -892,7 +892,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             const auto fp = fbook->doc->RenderPage(1, 1.0f, 1.0f);
                             const std::wstring ftext = fbook->doc->TextForRange(1, 0, 512);
                             bool anyFill = false, scaleRed = false, scaleGreen = false;
-                            bool containsFill = false;
+                            bool containsFill = false, filterArrow = false;
                             if (fp) {
                                 for (const auto& s : fp->spans) {
                                     if (s.background) anyFill = true;
@@ -902,16 +902,50 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     if (bg == 0xFFF8696Bu) scaleRed = true;
                                     if (bg == 0xFF63BE7Bu) scaleGreen = true;
                                     if (bg == 0xFFDDEBF7u) containsFill = true;
+                                    if (s.index < 0 && s.text == L"\u25BE") filterArrow = true;
                                 }
                             }
                             g_fixtureNote += L", xlsxFreeze=" + std::to_wstring(fd && fd->HasFreeze()) +
                                 L", xlsxFilter=" + std::to_wstring(fd && fd->HasFilter()) +
+                                L", xlsxFilterArrow=" + std::to_wstring(filterArrow) +
                                 L", xlsxConditional=" + std::to_wstring(
                                     (fd && fd->HasConditional()) && anyFill) +
                                 L", xlsxColorScale=" + std::to_wstring(scaleRed && scaleGreen) +
                                 L", xlsxContains=" + std::to_wstring(containsFill) +
                                 L", xlsxError=" + std::to_wstring(
                                     ftext.find(L"#DIV/0!") != std::wstring::npos);
+                        }
+                    }
+
+                    // Shared strings + rich-text runs + supplementary-plane
+                    // Unicode, which the openpyxl fixtures (inline strings) do
+                    // not exercise.
+                    const std::wstring xshared = FindFixture(L"shared.xlsx");
+                    if (!xshared.empty()) {
+                        std::wstring sharedError;
+                        pent::ReaderVm sharedVm;
+                        if (sharedVm.LoadPath(xshared, sharedError)) {
+                            auto sharedBook = pent::AsBook(sharedVm.Book.Get());
+                            const auto sharedPage = sharedBook->doc->RenderPage(1, 1.0f, 1.0f);
+                            const std::wstring sharedText =
+                                sharedBook->doc->TextForRange(1, 0, 256);
+                            bool richText = false;
+                            if (sharedPage)
+                                for (const auto& span : sharedPage->spans)
+                                    if (span.index >= 0 && span.text == L"富文本") richText = true;
+                            const bool sharedTextOk =
+                                sharedText.find(L"中文内容") != std::wstring::npos &&
+                                sharedText.find(L"富文本") != std::wstring::npos &&
+                                sharedText.find(L" 前后空格 ") != std::wstring::npos &&
+                                sharedText.find(L"公式缓存") != std::wstring::npos;
+                            const bool unicodeOk =
+                                sharedText.find(L"日本語") != std::wstring::npos &&
+                                sharedText.find(L"\U0001F600") != std::wstring::npos;
+                            g_fixtureNote += L", xlsxShared=" + std::to_wstring(sharedTextOk) +
+                                L", xlsxRichText=" + std::to_wstring(richText) +
+                                L", xlsxUnicode=" + std::to_wstring(unicodeOk);
+                        } else {
+                            g_fixtureNote += L", xlsxShared failed: " + sharedError;
                         }
                     }
 
