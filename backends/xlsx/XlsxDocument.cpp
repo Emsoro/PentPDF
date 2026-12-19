@@ -628,7 +628,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     const float headerFont = 10.5f;
     const float headerLine = headerFont * 1.3f;
     for (const auto& vc : visibleCols) {
-        result->rules.push_back(wui::Rect{vc.x + vc.width - 1.0f, 0.0f, 1.0f,
+        result->rules.push_back(wui::Rect{vc.x + vc.width, 0.0f, 1.0f,
                                           kXlsxColHeaderHeight});
         const std::wstring label = ColumnName(vc.col);
         const float tw = Measure(label, headerFont, 400, L"Segoe UI", false);
@@ -765,8 +765,8 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
 
             if (style.border[0]) result->rules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
             if (style.border[1]) result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
-            if (style.border[2]) result->rules.push_back(wui::Rect{rect.Right() - 1.0f, rect.y, 1.0f, rect.h});
-            if (style.border[3]) result->rules.push_back(wui::Rect{rect.x, rect.Bottom() - 1.0f, rect.w, 1.0f});
+            if (style.border[2]) result->rules.push_back(wui::Rect{rect.Right(), rect.y, 1.0f, rect.h});
+            if (style.border[3]) result->rules.push_back(wui::Rect{rect.x, rect.Bottom(), rect.w, 1.0f});
         }
 
         // AutoFilter dropdown marker on header cells (paint-only, not selectable).
@@ -790,9 +790,9 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         // default grid in the rest of the sheet.
         if (!covered) {
             result->rules.push_back(wui::Rect{rect.x, rect.y, rect.w, 1.0f});
-            result->rules.push_back(wui::Rect{rect.x, rect.Bottom() - 1.0f, rect.w, 1.0f});
+            result->rules.push_back(wui::Rect{rect.x, rect.Bottom(), rect.w, 1.0f});
             result->rules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
-            result->rules.push_back(wui::Rect{rect.Right() - 1.0f, rect.y, 1.0f, rect.h});
+            result->rules.push_back(wui::Rect{rect.Right(), rect.y, 1.0f, rect.h});
         }
     };
 
@@ -840,8 +840,8 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         y += rh;
     }
 
-    result->rules.push_back(wui::Rect{0.0f, kXlsxColHeaderHeight - 1.0f, result->w, 1.0f});
-    result->rules.push_back(wui::Rect{kXlsxRowHeaderWidth - 1.0f, 0.0f, 1.0f, result->h});
+    result->rules.push_back(wui::Rect{0.0f, kXlsxColHeaderHeight, result->w, 1.0f});
+    result->rules.push_back(wui::Rect{kXlsxRowHeaderWidth, 0.0f, 1.0f, result->h});
 
     // Freeze dividers drawn above the grid.
     if (frozenRows_ > 0)
