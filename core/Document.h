@@ -137,11 +137,17 @@ public:
     virtual bool Open(const std::wstring& path, std::wstring& error) = 0;
     virtual void Close() = 0;
     virtual const std::wstring& Path() const = 0;
-    virtual std::wstring Format() const = 0; // "pdf" | "epub" | "docx"
+    virtual std::wstring Format() const = 0; // "pdf" | "epub" | "docx" | "xlsx"
     // True when "pages" are slices of a text flow laid out against the viewport
     // (EPUB/MOBI) rather than fixed-size pages from the file (PDF). For a
     // reflowable document the view's zoom is a type size, not a page scale.
     virtual bool Reflowable() const { return false; }
+    // A spreadsheet backend renders a virtual grid: pages stack vertically but
+    // the view also exposes a horizontal scrollbar and passes the offset back
+    // through SetGridOffset. Other backends keep the defaults.
+    virtual bool IsGrid() const { return false; }
+    virtual void SetGridOffset(float, float) {}
+    virtual float GridWidth(float) const { return 0; }
     // Used by the view before laying out a reflowable document: rebuild the flow
     // for this content area (DIP) and type scale (1.0 = the reader's 100%).
     virtual void SetViewport(float, float, float) {}

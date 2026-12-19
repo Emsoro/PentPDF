@@ -117,6 +117,7 @@ void DocumentView::SetZoom(float zoom) {
 
 void DocumentView::ClampScroll() {
     scroll_ = std::clamp(scroll_, 0.0f, MaxScroll());
+    ClampScrollX();
 }
 
 float DocumentView::MaxScroll() const {
@@ -195,6 +196,7 @@ void DocumentView::Layout() {
     auto book = CurrentBook();
     if (!book || !book->doc) return;
     SyncViewport(); // a reflowable book may change its page count here
+    if (IsGridDoc()) { ClampScrollX(); ApplyGridOffset(); }
     const int count = book->doc->PageCount();
     if (count < 1) return;
     const float zoom = ViewScale();
@@ -212,7 +214,8 @@ void DocumentView::Layout() {
         float y = 0;
         for (int p = 1; p <= count; ++p) {
             const wui::Size s = book->doc->PageSize(p, zoom);
-            const float x = bounds_.x + (bounds_.w - s.w) / 2.0f;
+            const float x = IsGridDoc() ? bounds_.x - scrollX_
+                                        : bounds_.x + (bounds_.w - s.w) / 2.0f;
             add(p, x, y);
             y += s.h + gap;
         }
@@ -224,13 +227,15 @@ void DocumentView::Layout() {
         wui::Size b;
         if (right <= count) b = book->doc->PageSize(right, zoom);
         const float total = a.w + (b.w > 0 ? kGap + b.w : 0.0f);
-        const float x0 = bounds_.x + (bounds_.w - total) / 2.0f;
+        const float x0 = IsGridDoc() ? bounds_.x - scrollX_
+                                     : bounds_.x + (bounds_.w - total) / 2.0f;
         add(left, x0, 0);
         if (b.w > 0) add(right, x0 + a.w + kGap, 0);
         contentH_ = std::max(a.h, b.h);
     } else { // Single page
         const wui::Size s = book->doc->PageSize(page_, zoom);
-        add(page_, bounds_.x + (bounds_.w - s.w) / 2.0f, 0);
+        add(page_, IsGridDoc() ? bounds_.x - scrollX_
+                               : bounds_.x + (bounds_.w - s.w) / 2.0f, 0);
         contentH_ = s.h;
     }
     // Flow pages already carry their own margins, so they start at the pane's
@@ -293,6 +298,50 @@ float DocumentView::FitPageZoom() const {
 bool DocumentView::IsFlowDoc() const {
     auto book = CurrentBook();
     return book && book->doc && book->doc->Reflowable();
+}
+
+bool DocumentView::IsGridDoc() const {
+    auto book = CurrentBook();
+    return book && book->doc && book->doc->IsGrid();
+}
+
+float DocumentView::MaxScrollX() const {
+    auto book = CurrentBook();
+    if (!IsGridDoc() || bounds_.w <= 1.0f) return 0.0f;
+    const float contentW = book->doc->GridWidth(ViewScale());
+    return std::max(0.0f, contentW - bounds_.w);
+}
+
+void DocumentView::ClampScrollX() {
+    scrollX_ = std::clamp(scrollX_, 0.0f, MaxScrollX());
+}
+
+void DocumentView::ApplyGridOffset() {
+    auto book = CurrentBook();
+    if (!IsGridDoc()) return;
+    const float z = ViewScale();
+    book->doc->SetGridOffset(scrollX_ / std::max(0.1f, z), z);
+}
+
+wui::Rect DocumentView::HScrollbarTrack() const {
+    return wui::Rect{bounds_.x + kScrollbarInset,
+                     bounds_.Bottom() - kScrollbarWidth - kScrollbarInset,
+                     std::max(0.0f, bounds_.w - kScrollbarInset * 2.0f),
+                     kScrollbarWidth};
+}
+
+float DocumentView::HScrollbarThumbWidth() const {
+    const wui::Rect track = HScrollbarTrack();
+    if (track.w <= 0 || MaxScrollX() <= 0) return 0;
+    return std::max(24.0f, track.w * (bounds_.w / (bounds_.w + MaxScrollX())));
+}
+
+float DocumentView::HScrollbarThumbLeft() const {
+    const wui::Rect track = HScrollbarTrack();
+    const float thumbW = HScrollbarThumbWidth();
+    const float travel = std::max(0.0f, track.w - thumbW);
+    const float t = MaxScrollX() > 0 ? std::clamp(scrollX_ / MaxScrollX(), 0.0f, 1.0f) : 0.0f;
+    return track.x + travel * t;
 }
 
 float DocumentView::ViewScale() const { return Zoom(); }
@@ -407,6 +456,7 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                                       : wui::ResolveColor(wui::Color{0, 0, 0, 1, wui::Token::AppBackground}, palette));
     auto book = CurrentBook();
     Layout();
+    if (IsGridDoc()) ApplyGridOffset();
     // Reflowable pages are already in DIP at the requested type size; PDF pages
     // still need the zoom factor to map points to screen pixels.
     const float scale = ViewScale();
@@ -636,6 +686,20 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         ctx.FillRoundRect(thumb, kScrollbarWidth * 0.5f,
                           wui::Color{thumbColor.r, thumbColor.g, thumbColor.b, 0.6f});
     }
+    // Bottom scrollbar for the spreadsheet grid (horizontal navigation).
+    if (IsGridDoc() && MaxScrollX() > 0) {
+        const wui::Rect track = HScrollbarTrack();
+        const wui::Color trackColor =
+            wui::ResolveColor(wui::Color{0, 0, 0, 1, wui::Token::CardBorder}, palette);
+        ctx.FillRoundRect(track, kScrollbarWidth * 0.5f,
+                          wui::Color{trackColor.r, trackColor.g, trackColor.b, 0.35f});
+        const wui::Rect thumb{HScrollbarThumbLeft(), track.y, HScrollbarThumbWidth(),
+                              kScrollbarWidth};
+        const wui::Color thumbColor =
+            wui::ResolveColor(wui::Color{0, 0, 0, 1, wui::Token::TextSecondary}, palette);
+        ctx.FillRoundRect(thumb, kScrollbarWidth * 0.5f,
+                          wui::Color{thumbColor.r, thumbColor.g, thumbColor.b, 0.6f});
+    }
 }
 
 wui::Point DocumentView::ToPagePoint(const wui::Point& local, const PageBox& box) const {
@@ -667,6 +731,23 @@ void DocumentView::PublishSelection() {
 void DocumentView::OnPointerDown(const wui::Point& local) {
     SetFocused(true);
     Layout();
+    if (IsGridDoc() && MaxScrollX() > 0 && HScrollbarTrack().Contains(local)) {
+        const wui::Rect track = HScrollbarTrack();
+        const float thumbW = HScrollbarThumbWidth();
+        const float thumbLeft = HScrollbarThumbLeft();
+        if (local.x >= thumbLeft && local.x <= thumbLeft + thumbW) {
+            hscrollGrab_ = local.x - thumbLeft;
+        } else {
+            hscrollGrab_ = thumbW * 0.5f;
+            const float travel = std::max(1.0f, track.w - thumbW);
+            const float t = std::clamp((local.x - track.x - hscrollGrab_) / travel, 0.0f, 1.0f);
+            scrollX_ = t * MaxScrollX();
+            Layout();
+        }
+        hscrollDragging_ = true;
+        Invalidate(wui::AffectsRender);
+        return;
+    }
     if (MaxScroll() > 0 && ScrollbarTrack().Contains(local)) {
         const wui::Rect track = ScrollbarTrack();
         const float thumbH = ScrollbarThumbHeight();
@@ -721,6 +802,16 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
 }
 
 void DocumentView::OnPointerMove(const wui::Point& local) {
+    if (hscrollDragging_) {
+        const wui::Rect track = HScrollbarTrack();
+        const float travel = std::max(1.0f, track.w - HScrollbarThumbWidth());
+        const float t = std::clamp((local.x - track.x - hscrollGrab_) / travel, 0.0f, 1.0f);
+        scrollX_ = t * MaxScrollX();
+        ClampScrollX();
+        Layout();
+        Invalidate(wui::AffectsRender);
+        return;
+    }
     if (scrollbarDragging_) {
         const wui::Rect track = ScrollbarTrack();
         const float travel = std::max(1.0f, track.h - ScrollbarThumbHeight());
@@ -734,8 +825,10 @@ void DocumentView::OnPointerMove(const wui::Point& local) {
     }
     if (panning_) {
         const float dy = local.y - lastPointer_.y;
+        const float dx = local.x - lastPointer_.x;
         lastPointer_ = local;
         scroll_ -= dy;
+        if (IsGridDoc()) { scrollX_ -= dx; ClampScrollX(); Layout(); }
         PublishScroll();
         Invalidate(wui::AffectsRender);
         return;
@@ -770,6 +863,7 @@ void DocumentView::OnPointerMove(const wui::Point& local) {
 }
 
 void DocumentView::OnPointerUp(const wui::Point& local) {
+    if (hscrollDragging_) { hscrollDragging_ = false; return; }
     if (scrollbarDragging_) { scrollbarDragging_ = false; return; }
     if (panning_) { panning_ = false; return; }
     if (inkActive_) {
@@ -816,6 +910,13 @@ void DocumentView::CommitInk() {
 bool DocumentView::OnPointerWheel(float deltaLines) {
     auto book = CurrentBook();
     if (!book || !book->doc) return false;
+    if (IsGridDoc() && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
+        scrollX_ += deltaLines * 64.0f;
+        ClampScrollX();
+        Layout();
+        Invalidate(wui::AffectsRender);
+        return true;
+    }
     if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
         SetZoom(Zoom() * (deltaLines > 0 ? 1.1f : 1.0f / 1.1f));
         return true;
@@ -914,6 +1015,7 @@ void DocumentView::OnSlotChanged(int slot, const wui::Value& value) {
         // button in continuous mode jumps back to page 1.
         if (slot != slotTool_) {
             scroll_ = 0;
+            scrollX_ = 0;
         }
         // Switching to continuous mode (or opening a document while already in
         // it) re-fits the page width to the view, so a zoom picked for paged

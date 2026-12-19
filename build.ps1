@@ -220,6 +220,7 @@ $Includes = @(
     (Join-Path $ProjectDir 'backends\pdf'),
     (Join-Path $ProjectDir 'backends\epub'),
     (Join-Path $ProjectDir 'backends\docx'),
+    (Join-Path $ProjectDir 'backends\xlsx'),
     (Join-Path $ProjectDir 'third_party\pugixml'),
     $VcpkgInclude
 ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path -LiteralPath $_) } |
@@ -269,7 +270,7 @@ $SvgCpp = Get-ChildItem -LiteralPath (Join-Path $Luna 'source') -Filter '*.cpp' 
 $SvgC = Get-ChildItem -LiteralPath (Join-Path $Luna 'plutovg\source') -Filter '*.c' -File | ForEach-Object { $_.FullName }
 
 $AppSources = @()
-foreach ($dir in @('app', 'core', 'widgets', 'backends\pdf', 'backends\epub', 'backends\docx')) {
+foreach ($dir in @('app', 'core', 'widgets', 'backends\pdf', 'backends\epub', 'backends\docx', 'backends\xlsx')) {
     $full = Join-Path $ProjectDir $dir
     if (Test-Path -LiteralPath $full) {
         $AppSources += Get-ChildItem -LiteralPath $full -Filter '*.cpp' -File | ForEach-Object { $_.FullName }

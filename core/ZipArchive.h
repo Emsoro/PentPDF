@@ -25,4 +25,36 @@ bool ReadZip(const std::wstring& path, std::map<std::string, std::string>& files
 // Normalises a ZIP entry name: '\\' -> '/', drop leading "./" and drive letters.
 std::string NormalizeZipName(const std::string& name);
 
+// A single-entry, non-materialising ZIP reader used by the XLSX backend. The
+// whole archive is read once, but the central directory is parsed into a small
+// location table and each entry is inflated on demand. The existing ReadZip()
+// path (EPUB/DOCX) is untouched: this reader exists so a huge worksheet can be
+// streamed instead of expanding every part into a std::map of strings.
+class ZipReader {
+public:
+    struct Entry {
+        std::string name;
+        uint16_t method = 0;
+        uint64_t compressed = 0;
+        uint64_t uncompressed = 0;
+        uint64_t dataOffset = 0; // absolute offset of the entry's compressed data
+    };
+
+    bool Open(const std::wstring& path, std::wstring& error);
+    bool Has(const std::string& name) const;
+    const Entry* Find(const std::string& name) const;
+    const std::vector<Entry>& Entries() const { return entries_; }
+
+    // Inflates one entry into `out` (bytes). `maxBytes` caps the uncompressed
+    // size so a malformed length cannot trigger a decompression bomb.
+    bool Read(const std::string& name, std::string& out, std::wstring& error,
+              uint64_t maxBytes = 256ull * 1024 * 1024) const;
+    bool Read(const Entry& entry, std::string& out, std::wstring& error,
+              uint64_t maxBytes = 256ull * 1024 * 1024) const;
+
+private:
+    std::vector<uint8_t> bytes_;
+    std::vector<Entry> entries_;
+};
+
 } // namespace pent

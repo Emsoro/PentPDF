@@ -3,6 +3,7 @@
 #include "DocxDocument.h"
 #include "EpubDocument.h"
 #include "PdfDocument.h"
+#include "XlsxDocument.h"
 #include "TextInput.h"
 
 #include <windows.h>
@@ -554,6 +555,10 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
         auto docx = std::make_shared<DocxDocument>();
         if (!docx->Open(path, error)) return false;
         doc = docx;
+    } else if (lower.size() > 5 && lower.substr(lower.size() - 5) == L".xlsx") {
+        auto xlsx = std::make_shared<XlsxDocument>();
+        if (!xlsx->Open(path, error)) return false;
+        doc = xlsx;
     } else {
         auto pdf = std::make_shared<PdfDocument>();
         if (!pdf->Open(path, error)) return false;
@@ -760,10 +765,11 @@ void ReaderVm::OpenDocument() {
     wui::FileDialogRequest request;
     request.title = L"Open a document";
     request.defaultExtension = L"pdf";
-    request.filters = {{L"PDF / EPUB / Word files", L"*.pdf;*.epub;*.docx"},
+    request.filters = {{L"PDF / EPUB / Word / Excel files", L"*.pdf;*.epub;*.docx;*.xlsx"},
                        {L"PDF files", L"*.pdf"},
                        {L"EPUB files", L"*.epub"},
                        {L"Word documents", L"*.docx"},
+                       {L"Excel workbooks", L"*.xlsx"},
                        {L"All files", L"*.*"}};
     const auto result = dialogs_->ShowOpen(request);
     if (!result.accepted || result.paths.empty()) return;
@@ -1213,6 +1219,20 @@ void ReaderVm::OnTocSelected(const wui::Value& v) {
     if (!list) return;
     for (size_t i = 0; i < list->Count(); ++i) {
         if (auto* found = FindNode(list->At(i), v.ref)) {
+            // XLSX outline nodes carry the sheet index in `chapter`. Switching
+            // changes the page count, so republish the book to force a relayout.
+            auto book = CurrentBook();
+            if (book && book->doc && book->doc->Format() == L"xlsx" &&
+                found->chapter >= 0) {
+                if (auto* xd = dynamic_cast<XlsxDocument*>(book->doc.get())) {
+                    if (xd->SetActiveSheet(found->chapter)) {
+                        Book.Set(nullptr);
+                        Book.Set(std::static_pointer_cast<wui::RefObject>(book));
+                        PageIndex.Set(1);
+                        return;
+                    }
+                }
+            }
             if (found->target > 0) PageIndex.Set(found->target);
             return;
         }

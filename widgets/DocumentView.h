@@ -36,6 +36,7 @@ private:
     void Layout();
     float MaxScroll() const;
     void ClampScroll();
+    void ClampScrollX();
     void PublishScroll();
     void PublishSelection();
     void PublishPage(int page);
@@ -44,6 +45,12 @@ private:
     float FitWidthZoom() const;
     float FitPageZoom() const;
     bool IsFlowDoc() const;
+    bool IsGridDoc() const;
+    float MaxScrollX() const;
+    void ApplyGridOffset();
+    wui::Rect HScrollbarTrack() const;
+    float HScrollbarThumbWidth() const;
+    float HScrollbarThumbLeft() const;
     // Page-space to screen-space factor. A reflowable document already lays out
     // in DIP at the requested type size, so its pages are never scaled.
     float ViewScale() const;
@@ -84,6 +91,9 @@ private:
     int page_ = 1;
     float zoom_ = 1.0f;
     float scroll_ = 0.0f;
+    float scrollX_ = 0.0f;
+    bool hscrollDragging_ = false;
+    float hscrollGrab_ = 0.0f;
     bool pendingFitWidth_ = false;
     bool pendingFitPage_ = false;
     float fittedWidth_ = 0.0f;  // view size the last automatic fit used

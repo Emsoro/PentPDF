@@ -213,4 +213,142 @@ bool ReadZip(const std::wstring& path, std::map<std::string, std::string>& files
     return !files.empty();
 }
 
+// ---------------------------------------------------------------------------
+// ZipReader: location table + on-demand inflate, for the XLSX backend.
+// ---------------------------------------------------------------------------
+
+bool ZipReader::Open(const std::wstring& path, std::wstring& error) {
+    entries_.clear();
+    bytes_.clear();
+    if (!ReadAllBytes(path, bytes_) || bytes_.size() < 22) {
+        error = L"Cannot read XLSX file";
+        return false;
+    }
+    const size_t length = bytes_.size();
+
+    size_t eocd = std::string::npos;
+    const size_t lower = length > 65558 ? length - 65558 : 0;
+    for (size_t pos = length - 22;; --pos) {
+        if (pos + 22 <= length && Rd32(&bytes_[pos]) == kEndSig) {
+            const size_t comment = Rd16(&bytes_[pos + 20]);
+            if (pos + 22 + comment == length) { eocd = pos; break; }
+        }
+        if (pos <= lower) break;
+    }
+    if (eocd == std::string::npos) {
+        error = L"Not a ZIP archive (no end-of-central-directory)";
+        return false;
+    }
+
+    uint64_t count = Rd16(&bytes_[eocd + 10]);
+    uint64_t central = Rd32(&bytes_[eocd + 16]);
+    if ((count == 0xFFFF || central == 0xFFFFFFFF) && eocd >= 20 &&
+        Rd32(&bytes_[eocd - 20]) == kZip64LocSig) {
+        const uint64_t z64 = Rd64(&bytes_[eocd - 12]);
+        if (InRange(z64, 56, length) && Rd32(&bytes_[z64]) == kZip64EndSig) {
+            count = Rd64(&bytes_[z64 + 32]);
+            central = Rd64(&bytes_[z64 + 48]);
+        }
+    }
+    if (count == 0 || count > kMaxEntries) {
+        error = count == 0 ? L"Empty ZIP archive" : L"ZIP archive has too many entries";
+        return false;
+    }
+    if (!InRange(central, 0, length)) { error = L"Corrupt ZIP central directory"; return false; }
+
+    size_t p = static_cast<size_t>(central);
+    for (uint64_t i = 0; i < count; ++i) {
+        if (!InRange(p, 46, length) || Rd32(&bytes_[p]) != kCentralSig) break;
+        const uint16_t flags = Rd16(&bytes_[p + 8]);
+        const uint64_t method = Rd16(&bytes_[p + 10]);
+        if ((flags & 0x0001) || method == 99) {
+            error = L"Encrypted XLSX/ZIP is not supported";
+            return false;
+        }
+        uint64_t comp = Rd32(&bytes_[p + 20]);
+        uint64_t uncomp = Rd32(&bytes_[p + 24]);
+        const uint16_t nameLen = Rd16(&bytes_[p + 28]);
+        const uint16_t extraLen = Rd16(&bytes_[p + 30]);
+        const uint16_t commentLen = Rd16(&bytes_[p + 32]);
+        uint64_t local = Rd32(&bytes_[p + 42]);
+        if (!InRange(p, 46ull + nameLen + extraLen + commentLen, length)) break;
+        const std::string rawName(reinterpret_cast<const char*>(&bytes_[p + 46]), nameLen);
+        ApplyZip64Extra(&bytes_[p + 46 + nameLen], extraLen, uncomp, comp, local);
+        p += 46 + nameLen + extraLen + commentLen;
+
+        std::string name = NormalizeZipName(rawName);
+        if (name.empty() || name.back() == '/') continue;
+        if (!InRange(local, 30, length) || Rd32(&bytes_[local]) != kLocalSig) continue;
+        const uint16_t lName = Rd16(&bytes_[local + 26]);
+        const uint16_t lExtra = Rd16(&bytes_[local + 28]);
+        if (!InRange(local, 30ull + lName + lExtra, length)) continue;
+
+        Entry e;
+        e.name = std::move(name);
+        e.method = static_cast<uint16_t>(method);
+        e.compressed = comp;
+        e.uncompressed = uncomp;
+        e.dataOffset = local + 30ull + lName + lExtra;
+        if (!InRange(e.dataOffset, comp, length)) continue;
+        entries_.push_back(std::move(e));
+    }
+    return !entries_.empty();
+}
+
+bool ZipReader::Has(const std::string& name) const { return Find(name) != nullptr; }
+
+const ZipReader::Entry* ZipReader::Find(const std::string& name) const {
+    for (const auto& e : entries_)
+        if (e.name == name) return &e;
+    return nullptr;
+}
+
+bool ZipReader::Read(const std::string& name, std::string& out, std::wstring& error,
+                     uint64_t maxBytes) const {
+    const Entry* e = Find(name);
+    if (!e) { error = L"ZIP entry not found: " + std::wstring(name.begin(), name.end()); return false; }
+    return Read(*e, out, error, maxBytes);
+}
+
+bool ZipReader::Read(const Entry& e, std::string& out, std::wstring& error,
+                     uint64_t maxBytes) const {
+    out.clear();
+    if (!InRange(e.dataOffset, e.compressed, bytes_.size())) {
+        error = L"Corrupt ZIP entry data"; return false;
+    }
+    const uint8_t* src = &bytes_[static_cast<size_t>(e.dataOffset)];
+    if (e.method == 0) {
+        if (e.compressed > maxBytes) { error = L"XLSX part exceeds the size limit"; return false; }
+        out.assign(reinterpret_cast<const char*>(src), static_cast<size_t>(e.compressed));
+        return true;
+    }
+    if (e.method != 8) { error = L"Unsupported ZIP compression method"; return false; }
+
+    z_stream zs{};
+    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) { error = L"zlib initialisation failed"; return false; }
+    zs.next_in = const_cast<Bytef*>(src);
+    zs.avail_in = static_cast<uInt>(e.compressed);
+
+    std::vector<char> chunk(64 * 1024);
+    int result = Z_OK;
+    size_t produced = 0;
+    do {
+        zs.next_out = reinterpret_cast<Bytef*>(chunk.data());
+        zs.avail_out = static_cast<uInt>(chunk.size());
+        result = inflate(&zs, Z_NO_FLUSH);
+        produced = chunk.size() - zs.avail_out;
+        if (out.size() + produced > maxBytes) {
+            inflateEnd(&zs);
+            error = L"XLSX part expands beyond the size limit";
+            return false;
+        }
+        out.append(chunk.data(), produced);
+        if (result == Z_STREAM_END) break;
+        if (result != Z_OK && result != Z_BUF_ERROR) break;
+    } while (zs.avail_in > 0 || produced > 0);
+    inflateEnd(&zs);
+    if (result != Z_STREAM_END) { error = L"Corrupt XLSX ZIP part"; return false; }
+    return true;
+}
+
 } // namespace pent

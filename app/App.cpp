@@ -9,6 +9,7 @@
 #include "ReaderVm.h"
 #include "SampleHost.h"
 #include "Widget.h"
+#include "XlsxDocument.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -127,7 +128,7 @@ bool IsDocumentPath(const std::wstring& path) {
         const size_t n = wcslen(suffix);
         return path.size() >= n && _wcsicmp(path.c_str() + path.size() - n, suffix) == 0;
     };
-    return endsWith(L".pdf") || endsWith(L".epub") || endsWith(L".docx");
+    return endsWith(L".pdf") || endsWith(L".epub") || endsWith(L".docx") || endsWith(L".xlsx");
 }
 
 // One document per frame keeps a large drop from monopolising the UI thread.
@@ -829,6 +830,113 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             g_fixtureNote += L", docx failed: " + docxError;
                         }
                     }
+
+                    // XLSX backend: sheet directory, virtual grid, styles,
+                    // cached formula values, features and the million-row sheet.
+                    const std::wstring xlsx = FindFixture(L"small.xlsx");
+                    if (!xlsx.empty()) {
+                        std::wstring xlsxError;
+                        pent::ReaderVm xvm;
+                        if (xvm.LoadPath(xlsx, xlsxError)) {
+                            auto xbook = pent::AsBook(xvm.Book.Get());
+                            auto* xd = xbook && xbook->doc
+                                ? dynamic_cast<pent::XlsxDocument*>(xbook->doc.get()) : nullptr;
+                            if (xd) {
+                                const auto xpage = xbook->doc->RenderPage(1, 1.0f, 1.0f);
+                                size_t painted = 0, filled = 0;
+                                bool styled = false;
+                                if (xpage) {
+                                    for (const auto& s : xpage->spans) {
+                                        if (s.paint) ++painted;
+                                        if (s.background) ++filled;
+                                        if (s.weight >= 700 || s.italic || s.underline) styled = true;
+                                    }
+                                }
+                                const std::wstring xtext = xbook->doc->TextForRange(1, 0, 128);
+                                auto xoutline = std::dynamic_pointer_cast<
+                                    wui::ObservableList<pent::OutlineNode>>(xvm.Outline.Get());
+                                const bool xswitch = xd->SetActiveSheet(1) &&
+                                                     xd->ActiveSheet() == 1 &&
+                                                     xd->SetActiveSheet(0);
+                                g_fixtureNote += L", xlsx='" + xbook->doc->Format() +
+                                    L"' sheets=" + std::to_wstring(xd->SheetCount()) +
+                                    L" pages=" + std::to_wstring(xbook->doc->PageCount()) +
+                                    L" spans=" + std::to_wstring(painted) +
+                                    L" flow=" + std::to_wstring(xpage && xpage->flow) +
+                                    L", xlsxStyles=" + std::to_wstring(styled && filled > 0) +
+                                    L", xlsxFormula=" + std::to_wstring(
+                                        xtext.find(L"42") != std::wstring::npos) +
+                                    L", xlsxMerge=" + std::to_wstring(xd->HasMerge()) +
+                                    L", xlsxSwitch=" + std::to_wstring(xswitch) +
+                                    L", xlsxToc=" + std::to_wstring(xoutline ? xoutline->Count() : 0);
+                            }
+                        } else {
+                            g_fixtureNote += L", xlsx failed: " + xlsxError;
+                        }
+                    }
+
+                    const std::wstring xfeat = FindFixture(L"features.xlsx");
+                    if (!xfeat.empty()) {
+                        std::wstring featError;
+                        pent::ReaderVm fvm;
+                        if (fvm.LoadPath(xfeat, featError)) {
+                            auto fbook = pent::AsBook(fvm.Book.Get());
+                            auto* fd = dynamic_cast<pent::XlsxDocument*>(fbook->doc.get());
+                            const auto fp = fbook->doc->RenderPage(1, 1.0f, 1.0f);
+                            const std::wstring ftext = fbook->doc->TextForRange(1, 0, 512);
+                            bool dxfFill = false;
+                            if (fp) {
+                                for (const auto& s : fp->spans)
+                                    if (s.background == 0xFFFFC7CE || s.background == 0xFFC6EFCE)
+                                        dxfFill = true;
+                            }
+                            g_fixtureNote += L", xlsxFreeze=" + std::to_wstring(fd && fd->HasFreeze()) +
+                                L", xlsxFilter=" + std::to_wstring(fd && fd->HasFilter()) +
+                                L", xlsxConditional=" + std::to_wstring(
+                                    (fd && fd->HasConditional()) && dxfFill) +
+                                L", xlsxError=" + std::to_wstring(
+                                    ftext.find(L"#DIV/0!") != std::wstring::npos);
+                        }
+                    }
+
+                    const std::wstring xbig = FindFixture(L"big.xlsx");
+                    if (!xbig.empty()) {
+                        using clock = std::chrono::steady_clock;
+                        const auto t0 = clock::now();
+                        pent::ReaderVm bvm;
+                        std::wstring bigError;
+                        const bool opened = bvm.LoadPath(xbig, bigError);
+                        const auto t1 = clock::now();
+                        auto bbook = pent::AsBook(bvm.Book.Get());
+                        auto* bd = bbook && bbook->doc
+                            ? dynamic_cast<pent::XlsxDocument*>(bbook->doc.get()) : nullptr;
+                        const int bigPages = bd ? bd->PageCount() : 0;
+                        if (bigPages > 0 && bbook->doc)
+                            bbook->doc->RenderPage(bigPages, 1.0f, 1.0f);
+                        const auto t2 = clock::now();
+                        const auto openMs = std::chrono::duration_cast<
+                            std::chrono::milliseconds>(t1 - t0).count();
+                        const auto jumpMs = std::chrono::duration_cast<
+                            std::chrono::milliseconds>(t2 - t1).count();
+                        g_fixtureNote += L", xlsxBig=" + std::to_wstring(opened && bigPages > 10000) +
+                            L"/" + std::to_wstring(bigPages) + L"/" +
+                            std::to_wstring(openMs) + L"/" + std::to_wstring(jumpMs);
+                    }
+
+                    const auto xReject = [](const wchar_t* fixture, const wchar_t* needle) {
+                        const std::wstring path = FindFixture(fixture);
+                        if (path.empty()) return false;
+                        pent::ReaderVm vm;
+                        std::wstring err;
+                        return !vm.LoadPath(path, err) &&
+                               err.find(needle) != std::wstring::npos;
+                    };
+                    g_fixtureNote += L", xlsxBroken=" +
+                        std::to_wstring(xReject(L"broken.xlsx", L"ZIP")) +
+                        L", xlsxLegacy=" +
+                        std::to_wstring(xReject(L"encrypted.xlsx", L"legacy")) +
+                        L", xlsxExt=" + std::to_wstring(
+                            IsDocumentPath(L"notes.xlsx") && !IsDocumentPath(L"notes.xls"));
 
                     // A closed tab must not come back on the next launch.
                     if (!epub.empty()) {
