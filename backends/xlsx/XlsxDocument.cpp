@@ -143,9 +143,8 @@ bool XlsxDocument::Open(const std::wstring& path, std::wstring& error) {
 }
 
 void XlsxDocument::Close() {
-    pageCache_.clear();
+    ClearPageCache();
     condNumbers_.clear();
-    pageStamp_ = 0;
     sheetRevision_ = 0;
     cachedSheet_ = -1;
     outline_.clear();
@@ -247,11 +246,34 @@ void XlsxDocument::RebuildVisibleRows() const {
     visibleRows_.clear();
     const XlsxSheet* sheet = Sheet();
     if (!sheet) return;
+    const int filterCol = sheet->FilterColumn();
+    const std::wstring filterValue = sheet->FilterValue();
+    const int filterHeader = sheet->HasAutoFilter() ? sheet->FilterHeaderRow() : -1;
+    const bool filterActive =
+        filterCol >= 0 && filterCol < sheet->MaxCol() && !filterValue.empty();
+    xlsx::FormulaEvaluator eval(*sheet);
     visibleRows_.reserve(static_cast<size_t>(sheet->MaxRow()));
     for (int r = 0; r < sheet->MaxRow(); ++r) {
         if (sheet->RowHidden(r)) continue;
+        if (filterActive && r > filterHeader) {
+            std::wstring text;
+            if (const xlsx::XlsxCell* found = sheet->FindCell(r, filterCol)) {
+                xlsx::XlsxCell cell = *found;
+                if (!cell.hasCachedValue && !cell.formula.empty()) eval.Resolve(cell);
+                text = styles_.Format(cell, pkg_.Date1904());
+            }
+            if (text != filterValue) continue;
+        }
         visibleRows_.push_back(r);
     }
+}
+
+void XlsxDocument::ClearPageCache() const {
+    pageCache_.clear();
+    pageStamp_ = 0;
+    columnHeaderHits_.clear();
+    rowHeaderHits_.clear();
+    filterArrowHits_.clear();
 }
 
 // The worker thread only builds an index; it never mutates the live sheet.
@@ -264,9 +286,8 @@ void XlsxDocument::SyncSheetState() const {
     const uint64_t revision = sheet->Revision();
     if (cachedSheet_ == active_ && revision == sheetRevision_) return;
     RebuildVisibleRows();
-    pageCache_.clear();
+    ClearPageCache();
     condNumbers_.clear();
-    pageStamp_ = 0;
     sheetRevision_ = revision;
     cachedSheet_ = active_;
 }
@@ -296,8 +317,7 @@ void XlsxDocument::SetViewport(float w, float h, float) {
     frozenRows_ = nFrozenRows;
     frozenCols_ = nFrozenCols;
     rowsPerBand_ = nBand;
-    pageCache_.clear();
-    pageStamp_ = 0;
+    ClearPageCache();
 }
 
 void XlsxDocument::SetGridOffset(float x, float scale) {
@@ -308,8 +328,7 @@ void XlsxDocument::SetGridOffset(float x, float scale) {
     gridX_ = clamped;
     // The rendered window depends on the horizontal offset: drop the page cache
     // so the next RenderPage emits the newly visible columns.
-    pageCache_.clear();
-    pageStamp_ = 0;
+    ClearPageCache();
 }
 
 float XlsxDocument::GridWidth(float scale) const {
@@ -319,6 +338,117 @@ float XlsxDocument::GridWidth(float scale) const {
     double total = 0;
     for (int c = 0; c < sheet->MaxCol(); ++c) total += sheet->ColWidth(c);
     return static_cast<float>(total + kXlsxRowHeaderWidth) * scale;
+}
+
+int XlsxDocument::GridColumnHeaderAt(int page, const wui::Point& pagePoint) const {
+    const auto it = columnHeaderHits_.find(page);
+    if (it == columnHeaderHits_.end()) return -1;
+    for (const auto& [rect, col] : it->second)
+        if (rect.Contains(pagePoint)) return col;
+    return -1;
+}
+
+int XlsxDocument::GridRowHeaderAt(int page, const wui::Point& pagePoint) const {
+    const auto it = rowHeaderHits_.find(page);
+    if (it == rowHeaderHits_.end()) return -1;
+    for (const auto& [rect, row] : it->second)
+        if (rect.Contains(pagePoint)) return row;
+    return -1;
+}
+
+int XlsxDocument::GridFilterArrowAt(int page, const wui::Point& pagePoint) const {
+    const auto it = filterArrowHits_.find(page);
+    if (it == filterArrowHits_.end()) return -1;
+    for (const auto& [rect, col] : it->second)
+        if (rect.Contains(pagePoint)) return col;
+    return -1;
+}
+
+float XlsxDocument::GridChromeHeight() const {
+    SyncSheetState();
+    const XlsxSheet* sheet = Sheet();
+    if (!sheet) return 0.0f;
+    float height = kXlsxColHeaderHeight;
+    for (int row = 0; row < frozenRows_; ++row) {
+        const float rh = sheet->RowHeight(row);
+        height += rh > 0.5f ? rh : rowHeight_;
+    }
+    return height;
+}
+
+bool XlsxDocument::SetGridFrozenRows(int rows) {
+    XlsxSheet* sheet = Sheet();
+    if (!sheet) return false;
+    sheet->SetFrozenRows(rows);
+    SyncSheetState();
+    SetViewport(viewportW_, viewportH_, 1.0f);
+    ClearPageCache();
+    return true;
+}
+
+bool XlsxDocument::SetGridFrozenColumns(int cols) {
+    XlsxSheet* sheet = Sheet();
+    if (!sheet) return false;
+    sheet->SetFrozenColumns(cols);
+    SyncSheetState();
+    SetViewport(viewportW_, viewportH_, 1.0f);
+    ClearPageCache();
+    return true;
+}
+
+bool XlsxDocument::SetGridFilter(int col, const std::wstring& value) {
+    XlsxSheet* sheet = Sheet();
+    if (!sheet || col < 0 || col >= sheet->MaxCol()) return false;
+    sheet->SetFilter(col, value);
+    SyncSheetState();
+    return true;
+}
+
+bool XlsxDocument::ClearGridFilter() {
+    XlsxSheet* sheet = Sheet();
+    if (!sheet) return false;
+    sheet->ClearFilter();
+    SyncSheetState();
+    return true;
+}
+
+int XlsxDocument::GridFilterColumn() const {
+    SyncSheetState();
+    const XlsxSheet* sheet = Sheet();
+    return sheet ? sheet->FilterColumn() : -1;
+}
+
+std::wstring XlsxDocument::GridFilterValue() const {
+    SyncSheetState();
+    const XlsxSheet* sheet = Sheet();
+    return sheet ? sheet->FilterValue() : std::wstring();
+}
+
+std::vector<std::wstring> XlsxDocument::GridColumnFilterValues(int col,
+                                                               size_t limit) const {
+    std::vector<std::wstring> values;
+    if (limit == 0) return values;
+    SyncSheetState();
+    const XlsxSheet* sheet = Sheet();
+    if (!sheet || col < 0 || col >= sheet->MaxCol()) return values;
+    const int header = sheet->HasAutoFilter() ? sheet->FilterHeaderRow() : -1;
+    const int start = std::max(0, header + 1);
+    xlsx::FormulaEvaluator eval(*sheet);
+    std::set<std::wstring> seen;
+    for (int row = start; row < sheet->MaxRow() && values.size() < limit; ++row) {
+        const xlsx::XlsxCell* found = sheet->FindCell(row, col);
+        if (!found) continue;
+        xlsx::XlsxCell cell = *found;
+        if (!cell.hasCachedValue && !cell.formula.empty()) eval.Resolve(cell);
+        std::wstring text = styles_.Format(cell, pkg_.Date1904());
+        if (text.empty()) continue;
+        if (seen.insert(text).second) values.push_back(std::move(text));
+    }
+    std::sort(values.begin(), values.end(),
+              [](const std::wstring& a, const std::wstring& b) {
+                  return Fold(a) < Fold(b);
+              });
+    return values;
 }
 
 TextAnchor XlsxDocument::AnchorAtPage(int page) const {
@@ -608,6 +738,9 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         float width = 0.0f;
     };
     std::vector<VisibleColumn> visibleCols;
+    std::vector<std::pair<wui::Rect, int>> columnHits;
+    std::vector<std::pair<wui::Rect, int>> rowHits;
+    std::vector<std::pair<wui::Rect, int>> filterHits;
     {
         float layoutX = 0.0f;
         const float leftEdge = kXlsxRowHeaderWidth;
@@ -628,6 +761,8 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
     const float headerFont = 10.5f;
     const float headerLine = headerFont * 1.3f;
     for (const auto& vc : visibleCols) {
+        columnHits.push_back({wui::Rect{vc.x, 0.0f, vc.width, kXlsxColHeaderHeight},
+                              vc.col});
         result->rules.push_back(wui::Rect{vc.x + vc.width, 0.0f, 1.0f,
                                           kXlsxColHeaderHeight});
         const std::wstring label = ColumnName(vc.col);
@@ -781,6 +916,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             arrow.color = 0xFF44546Au;
             arrow.paint = true;
             result->spans.push_back(std::move(arrow));
+            filterHits.push_back({wui::Rect{drawX + width - 28.0f, y, 28.0f, rh}, col});
         }
 
         // Excel's default worksheet grid. Draw it per cell after merging so a
@@ -820,6 +956,7 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         span.wrapText = false;
         result->spans.push_back(std::move(span));
         result->rules.push_back(wui::Rect{0.0f, y, kXlsxRowHeaderWidth, 1.0f});
+        rowHits.push_back({wui::Rect{0.0f, y, kXlsxRowHeaderWidth, rh}, row});
     };
 
     // Frozen rows repeat at the top of every virtual page (a per-page overlay),
@@ -848,6 +985,10 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         result->rules.push_back(wui::Rect{0, frozenH, viewW, 2.0f});
     if (frozenCols_ > 0)
         result->rules.push_back(wui::Rect{kXlsxRowHeaderWidth + frozenW, 0, 2.0f, result->h});
+
+    columnHeaderHits_[page] = std::move(columnHits);
+    rowHeaderHits_[page] = std::move(rowHits);
+    filterArrowHits_[page] = std::move(filterHits);
 
     while (pageCache_.size() >= kMaxCachedPages) {
         auto victim = pageCache_.end();
@@ -973,8 +1114,7 @@ std::vector<SearchHit> XlsxDocument::SearchAll(const std::wstring& needle) {
     if (savedActive != active_) {
         if (SetActiveSheet(savedActive)) {
             gridX_ = savedGridX;
-            pageCache_.clear();
-            pageStamp_ = 0;
+            ClearPageCache();
         }
     } else {
         gridX_ = savedGridX;

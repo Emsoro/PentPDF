@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 
 namespace pent {
 namespace {
@@ -164,6 +165,7 @@ void DocumentView::UpdatePageFromScroll() {
     const float visibleTop = bounds_.y + 4.0f;
     int page = boxes_.front().page;
     for (const auto& b : boxes_) {
+        if (b.chrome) continue;
         if (b.rect.Bottom() > visibleTop) { page = b.page; break; }
     }
     PublishPage(page);
@@ -201,6 +203,8 @@ void DocumentView::Layout() {
     if (count < 1) return;
     const float zoom = ViewScale();
     const bool flow = IsFlowDoc();
+    const bool grid = IsGridDoc();
+    const float chromeH = grid ? book->doc->GridChromeHeight() * zoom : 0.0f;
     // Flow pages butt against each other in continuous mode so scrolling reads
     // as one column; PDF pages keep the paper gap.
     const float gap = flow ? 0.0f : kGap;
@@ -212,14 +216,25 @@ void DocumentView::Layout() {
 
     if (Mode() == 2) { // Continuous: every page in one vertical strip
         float y = 0;
-        for (int p = 1; p <= count; ++p) {
-            const wui::Size s = book->doc->PageSize(p, zoom);
-            const float x = IsGridDoc() ? bounds_.x - scrollX_
-                                        : bounds_.x + (bounds_.w - s.w) / 2.0f;
-            add(p, x, y);
-            y += s.h + gap;
+        if (grid) {
+            // The page chrome (column letters + frozen rows) is pinned once by
+            // the overlay below. Stack pages by their data height only; their
+            // page-local chrome region is clipped away when painted.
+            for (int p = 1; p <= count; ++p) {
+                const wui::Size s = book->doc->PageSize(p, zoom);
+                add(p, bounds_.x, y);
+                y += std::max(0.0f, s.h - chromeH);
+            }
+            contentH_ = chromeH + y;
+        } else {
+            for (int p = 1; p <= count; ++p) {
+                const wui::Size s = book->doc->PageSize(p, zoom);
+                const float x = bounds_.x + (bounds_.w - s.w) / 2.0f;
+                add(p, x, y);
+                y += s.h + gap;
+            }
+            contentH_ = y > 0 ? y - gap : 0;
         }
-        contentH_ = y > 0 ? y - gap : 0;
     } else if (Mode() == 1) { // Two pages: PageIndex is the left page
         const int left = std::clamp(page_, 1, count);
         const int right = left + 1;
@@ -227,14 +242,14 @@ void DocumentView::Layout() {
         wui::Size b;
         if (right <= count) b = book->doc->PageSize(right, zoom);
         const float total = a.w + (b.w > 0 ? kGap + b.w : 0.0f);
-        const float x0 = IsGridDoc() ? bounds_.x - scrollX_
+        const float x0 = grid ? bounds_.x
                                      : bounds_.x + (bounds_.w - total) / 2.0f;
         add(left, x0, 0);
         if (b.w > 0) add(right, x0 + a.w + kGap, 0);
         contentH_ = std::max(a.h, b.h);
     } else { // Single page
         const wui::Size s = book->doc->PageSize(page_, zoom);
-        add(page_, IsGridDoc() ? bounds_.x - scrollX_
+        add(page_, grid ? bounds_.x
                                : bounds_.x + (bounds_.w - s.w) / 2.0f, 0);
         contentH_ = s.h;
     }
@@ -242,10 +257,23 @@ void DocumentView::Layout() {
     // edge; PDF pages keep the small drop shadow margin.
     const float topInset = flow ? 0.0f : kPad;
     for (auto& box : boxes_) box.rect.y += bounds_.y + topInset - scroll_;
+    if (grid && chromeH > 0.0f) {
+        const wui::Size s = book->doc->PageSize(1, zoom);
+        PageBox chrome;
+        chrome.page = 1;
+        chrome.chrome = true;
+        chrome.rect = wui::Rect{bounds_.x, bounds_.y + topInset, s.w, chromeH};
+        boxes_.push_back(chrome);
+    }
 }
 
 const DocumentView::PageBox* DocumentView::BoxFor(int page) const {
-    for (const auto& b : boxes_) if (b.page == page) return &b;
+    for (const auto& b : boxes_) if (!b.chrome && b.page == page) return &b;
+    return nullptr;
+}
+
+const DocumentView::PageBox* DocumentView::ChromeBox() const {
+    for (const auto& b : boxes_) if (b.chrome) return &b;
     return nullptr;
 }
 
@@ -460,6 +488,9 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
     // Reflowable pages are already in DIP at the requested type size; PDF pages
     // still need the zoom factor to map points to screen pixels.
     const float scale = ViewScale();
+    const bool gridDoc = IsGridDoc();
+    const float chromeH = gridDoc && book && book->doc
+        ? book->doc->GridChromeHeight() * scale : 0.0f;
     ctx.PushClip(bounds_);
 
     auto paintInk = [&](const std::vector<wui::Point>& pts, const wui::Color& c,
@@ -536,6 +567,15 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         const wui::Rect dest{r.x, r.y, s.w, s.h};
         const auto page = book->doc->RenderPage(box.page, scale, DeviceScale());
         if (page && page->flow) {
+            bool gridClip = false;
+            if (gridDoc) {
+                const wui::Rect clip = box.chrome
+                    ? wui::Rect{dest.x, dest.y, dest.w, chromeH}
+                    : wui::Rect{dest.x, dest.y + chromeH, dest.w,
+                                std::max(0.0f, dest.h - chromeH)};
+                ctx.PushClip(clip);
+                gridClip = true;
+            }
             // EPUB: no PDFium bitmap — the flow layout paints its own text.
             ctx.FillRect(dest, wui::Color{1.0f, 1.0f, 1.0f, 1.0f});
             // Note/sidebar frames sit behind the text.
@@ -600,10 +640,12 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                 }
                 if (clipW > 0) ctx.PopClip();
             }
+            if (gridClip) ctx.PopClip();
         } else if (page && page->bitmap.Valid()) {
             ctx.DrawBitmap(&page->bitmap, dest);
         }
-        ctx.StrokeRect(dest, wui::Color{0.35f, 0.35f, 0.38f, 1.0f}, 1.0f, 0.0f);
+        if (!gridDoc)
+            ctx.StrokeRect(dest, wui::Color{0.35f, 0.35f, 0.38f, 1.0f}, 1.0f, 0.0f);
 
         if (!book->annotations) continue;
         const auto& list = *book->annotations->List();
@@ -734,6 +776,159 @@ void DocumentView::PublishSelection() {
     writing_ = false;
 }
 
+void DocumentView::ShowMenuAt(const wui::Point& local,
+                              std::vector<wui::PopupMenuItem> items) {
+    retiredLayer_.reset();
+    ownedLayer_ = wui::MakeMenuLayer(std::move(items), ToWindow(local), [this] {
+        if (!ownedLayer_) return;
+        if (wui::Widget* r = Root(); r != nullptr && r->Overlay() == ownedLayer_.get())
+            r->SetOverlay(nullptr);
+        retiredLayer_ = std::move(ownedLayer_);
+    });
+    if (!ownedLayer_) return;
+    SetOverlay(ownedLayer_.get());
+    Invalidate(wui::AffectsRender);
+}
+
+void DocumentView::RefreshGrid(bool resetPage) {
+    auto book = CurrentBook();
+    const int count = book && book->doc ? book->doc->PageCount() : 0;
+    if (resetPage || (count > 0 && page_ > count)) {
+        PublishPage(1);
+        scroll_ = 0.0f;
+        PublishScroll();
+    }
+    Layout();
+    Invalidate(wui::AffectsRender);
+}
+
+void DocumentView::ShowFilterMenu(const wui::Point& local, int col) {
+    auto book = CurrentBook();
+    if (!book || !book->doc) return;
+    constexpr size_t kMaxFilterValues = 1000;
+    std::vector<std::wstring> values =
+        book->doc->GridColumnFilterValues(col, kMaxFilterValues + 1);
+    const bool truncated = values.size() > kMaxFilterValues;
+    if (truncated) values.resize(kMaxFilterValues);
+    const int activeCol = book->doc->GridFilterColumn();
+    const std::wstring activeValue = book->doc->GridFilterValue();
+    std::vector<wui::PopupMenuItem> items;
+    wui::PopupMenuItem all;
+    all.text = L"全部";
+    if (activeCol != col || activeValue.empty()) all.text = L"✓ 全部";
+    all.invoke = [this]() {
+        auto current = CurrentBook();
+        if (current && current->doc) current->doc->ClearGridFilter();
+        RefreshGrid(true);
+    };
+    items.push_back(std::move(all));
+    {
+        wui::PopupMenuItem separator;
+        separator.kind = wui::PopupMenuItem::Kind::Separator;
+        items.push_back(std::move(separator));
+    }
+    std::function<void(std::vector<wui::PopupMenuItem>&, size_t)> addValues =
+        [&](std::vector<wui::PopupMenuItem>& out, size_t start) {
+            // Keep one menu page short enough to fit inside the window without
+            // scrolling; extra values live behind the "更多…" submenu.
+            constexpr size_t kPage = 8;
+            const size_t end = std::min(values.size(), start + kPage);
+            for (size_t i = start; i < end; ++i) {
+                const std::wstring& value = values[i];
+                wui::PopupMenuItem item;
+                item.text = value;
+                if (activeCol == col && activeValue == value)
+                    item.text = L"✓ " + value;
+                item.invoke = [this, col, value]() {
+                    auto current = CurrentBook();
+                    if (current && current->doc)
+                        current->doc->SetGridFilter(col, value);
+                    RefreshGrid(true);
+                };
+                out.push_back(std::move(item));
+            }
+            if (end < values.size()) {
+                wui::PopupMenuItem more;
+                more.kind = wui::PopupMenuItem::Kind::Submenu;
+                more.text = L"更多…";
+                addValues(more.children, end);
+                out.push_back(std::move(more));
+            }
+        };
+    if (values.empty()) {
+        wui::PopupMenuItem none;
+        none.kind = wui::PopupMenuItem::Kind::Header;
+        none.text = L"（无可选值）";
+        items.push_back(std::move(none));
+    } else {
+        addValues(items, 0);
+    }
+    if (truncated) {
+        wui::PopupMenuItem note;
+        note.kind = wui::PopupMenuItem::Kind::Header;
+        note.text = L"仅显示前 1000 个不同值";
+        items.push_back(std::move(note));
+    }
+    ShowMenuAt(local, std::move(items));
+}
+
+void DocumentView::ShowHeaderMenu(const wui::Point& local, bool column, int index) {
+    std::vector<wui::PopupMenuItem> items;
+    wui::PopupMenuItem freeze;
+    freeze.text = column ? L"冻结左侧列" : L"冻结以上行";
+    freeze.enabled = index > 0;
+    freeze.invoke = [this, column, index]() {
+        auto book = CurrentBook();
+        if (book && book->doc) {
+            if (column) book->doc->SetGridFrozenColumns(index);
+            else book->doc->SetGridFrozenRows(index);
+        }
+        RefreshGrid(false);
+    };
+    items.push_back(std::move(freeze));
+    wui::PopupMenuItem unfreeze;
+    unfreeze.text = column ? L"取消冻结列" : L"取消冻结行";
+    unfreeze.invoke = [this, column]() {
+        auto book = CurrentBook();
+        if (book && book->doc) {
+            if (column) book->doc->SetGridFrozenColumns(0);
+            else book->doc->SetGridFrozenRows(0);
+        }
+        RefreshGrid(false);
+    };
+    items.push_back(std::move(unfreeze));
+    ShowMenuAt(local, std::move(items));
+}
+
+bool DocumentView::OnContextMenuRequest(const wui::Point& local) {
+    Layout();
+    auto book = CurrentBook();
+    if (!book || !book->doc) return false;
+    auto tryBox = [&](const PageBox& box) {
+        if (!box.rect.Contains(local)) return false;
+        book->doc->RenderPage(box.page, ViewScale(), DeviceScale());
+        const wui::Point pt = ToPagePoint(local, box);
+        if (const int col = book->doc->GridFilterArrowAt(box.page, pt); col >= 0) {
+            ShowFilterMenu(local, col);
+            return true;
+        }
+        if (const int col = book->doc->GridColumnHeaderAt(box.page, pt); col >= 0) {
+            ShowHeaderMenu(local, true, col);
+            return true;
+        }
+        if (const int row = book->doc->GridRowHeaderAt(box.page, pt); row >= 0) {
+            ShowHeaderMenu(local, false, row);
+            return true;
+        }
+        return false;
+    };
+    if (const PageBox* chrome = ChromeBox(); chrome && tryBox(*chrome)) return true;
+    for (const auto& box : boxes_) {
+        if (!box.chrome && tryBox(box)) return true;
+    }
+    return false;
+}
+
 void DocumentView::OnPointerDown(const wui::Point& local) {
     SetFocused(true);
     Layout();
@@ -773,9 +968,41 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
         Invalidate(wui::AffectsRender);
         return;
     }
+    if (auto book = CurrentBook(); book && book->doc) {
+        if (const PageBox* chrome = ChromeBox()) {
+            if (chrome->rect.Contains(local)) {
+                book->doc->RenderPage(chrome->page, ViewScale(), DeviceScale());
+                const wui::Point pt = ToPagePoint(local, *chrome);
+                const int col = book->doc->GridFilterArrowAt(chrome->page, pt);
+                if (col >= 0) {
+                    ShowFilterMenu(local, col);
+                    return;
+                }
+            }
+        }
+        for (const auto& box : boxes_) {
+            if (box.chrome) continue;
+            if (!box.rect.Contains(local)) continue;
+            book->doc->RenderPage(box.page, ViewScale(), DeviceScale());
+            const wui::Point pt = ToPagePoint(local, box);
+            const int col = book->doc->GridFilterArrowAt(box.page, pt);
+            if (col >= 0) {
+                ShowFilterMenu(local, col);
+                return;
+            }
+        }
+    }
     const int tool = Tool();
+    float gridChrome = 0.0f;
+    if (IsGridDoc()) {
+        auto book = CurrentBook();
+        if (book && book->doc)
+            gridChrome = book->doc->GridChromeHeight() * ViewScale();
+    }
     for (const auto& box : boxes_) {
+        if (box.chrome) continue;
         if (!box.rect.Contains(local)) continue;
+        if (IsGridDoc() && local.y < box.rect.y + gridChrome) continue;
         if (tool == 1) { // Pan
             panning_ = true;
             lastPointer_ = local;

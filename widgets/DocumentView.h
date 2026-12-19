@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Document.h"
+#include "Overlay.h"
 #include "Widget.h"
 
 #include <memory>
@@ -22,6 +23,7 @@ public:
     void OnPointerMove(const wui::Point& local) override;
     void OnPointerUp(const wui::Point& local) override;
     bool OnPointerWheel(float deltaLines) override;
+    bool OnContextMenuRequest(const wui::Point& local) override;
     bool OnKeyDown(int vk, int modifiers) override;
     bool Focusable() const override { return true; }
 
@@ -31,6 +33,7 @@ private:
     struct PageBox {
         int page = 0;
         wui::Rect rect{}; // unscrolled content coordinates (DIP)
+        bool chrome = false; // pinned spreadsheet header/frozen overlay
     };
 
     void Layout();
@@ -70,11 +73,16 @@ private:
     void UpdateSelection(const PageBox& box, int anchor, int caret);
     void CommitInk();
     const PageBox* BoxFor(int page) const;
+    const PageBox* ChromeBox() const;
     std::shared_ptr<Book> CurrentBook() const;
     float Zoom() const;
     int Mode() const;
     int Tool() const;
     wui::Point ToPagePoint(const wui::Point& local, const PageBox& box) const;
+    void ShowMenuAt(const wui::Point& local, std::vector<wui::PopupMenuItem> items);
+    void ShowFilterMenu(const wui::Point& local, int col);
+    void ShowHeaderMenu(const wui::Point& local, bool column, int index);
+    void RefreshGrid(bool resetPage);
 
     int slotBackground_ = -1;
     int slotBook_ = -1;
@@ -114,6 +122,8 @@ private:
     std::vector<wui::Point> inkPoints_;      // live stroke, page points
     std::vector<PageBox> boxes_;
     float contentH_ = 0;
+    std::unique_ptr<wui::OverlayLayer> ownedLayer_;
+    std::unique_ptr<wui::OverlayLayer> retiredLayer_;
 };
 
 // Call once before RunSample() so WAML validation knows the custom element.

@@ -168,6 +168,20 @@ public:
     virtual std::vector<wui::Rect> QuadsForRange(int page, int start, int end) = 0;
     virtual std::wstring TextForRange(int page, int start, int end) = 0;
     virtual std::vector<SearchHit> SearchAll(const std::wstring& needle) = 0;
+
+    // Optional spreadsheet grid interaction hooks. Backends that are not grids
+    // keep these defaults; XlsxDocument implements the interactive parts.
+    virtual int GridColumnHeaderAt(int, const wui::Point&) const { return -1; }
+    virtual int GridRowHeaderAt(int, const wui::Point&) const { return -1; }
+    virtual int GridFilterArrowAt(int, const wui::Point&) const { return -1; }
+    virtual float GridChromeHeight() const { return 0.0f; }
+    virtual bool SetGridFrozenRows(int) { return false; }
+    virtual bool SetGridFrozenColumns(int) { return false; }
+    virtual bool SetGridFilter(int, const std::wstring&) { return false; }
+    virtual bool ClearGridFilter() { return false; }
+    virtual int GridFilterColumn() const { return -1; }
+    virtual std::wstring GridFilterValue() const { return {}; }
+    virtual std::vector<std::wstring> GridColumnFilterValues(int, size_t) const { return {}; }
 };
 
 // The RefObject handed to bindings. One book = document + its annotations + the

@@ -104,6 +104,13 @@ public:
     const std::vector<CondRule>& CondRules() const { return condRules_; }
     const std::vector<XlsxCellStyle>& Dxfs() const { return dxfs_; }
     const std::wstring& Name() const { return name_; }
+    // In-memory view state (never written back to the workbook).
+    void SetFilter(int col, const std::wstring& value);
+    void ClearFilter();
+    int FilterColumn() const { return filterColumn_; }
+    const std::wstring& FilterValue() const { return filterValue_; }
+    void SetFrozenRows(int rows);
+    void SetFrozenColumns(int cols);
 
     // Incremented whenever metadata or the row index changes. The document
     // compares this to decide whether virtual pages must be rebuilt.
@@ -173,6 +180,10 @@ private:
     FreezePane freeze_;
     bool hasFilter_ = false;
     std::string filterRef_;
+    int filterColumn_ = -1;
+    std::wstring filterValue_;
+    bool freezeRowsUser_ = false;
+    bool freezeColsUser_ = false;
     int maxRow_ = 0;
     int maxCol_ = 0;
     float defaultRowH_ = 15.0f * kXlsxPointToDip;

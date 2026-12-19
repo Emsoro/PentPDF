@@ -1039,6 +1039,33 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             std::to_wstring(expected &&
                                 probeText.find(expected) != std::wstring::npos) + L"/" +
                             std::to_wstring(probeXlsx && probeXlsx->HasMerge());
+                        if (std::wstring(label) == L"xlsxSample1" && probeXlsx) {
+                            const std::vector<std::wstring> filterValues =
+                                probeXlsx->GridColumnFilterValues(0, 16);
+                            bool hasValue = false;
+                            for (const auto& value : filterValues)
+                                if (value == L"2121") hasValue = true;
+                            const int before = probeBook->doc->PageCount();
+                            const bool set = probeXlsx->SetGridFilter(0, L"2121");
+                            const int after = probeBook->doc->PageCount();
+                            const bool filtered = set &&
+                                probeXlsx->GridFilterColumn() == 0 &&
+                                probeXlsx->GridFilterValue() == L"2121" && after < before;
+                            const bool cleared = probeXlsx->ClearGridFilter() &&
+                                probeBook->doc->PageCount() == before;
+                            const bool freezeRows =
+                                probeXlsx->SetGridFrozenRows(1) && probeXlsx->FrozenRows() == 1;
+                            const bool freezeCols =
+                                probeXlsx->SetGridFrozenColumns(1) && probeXlsx->FrozenCols() == 1;
+                            const bool unfreeze =
+                                probeXlsx->SetGridFrozenRows(0) &&
+                                probeXlsx->SetGridFrozenColumns(0) &&
+                                probeXlsx->FrozenRows() == 0 && probeXlsx->FrozenCols() == 0;
+                            g_fixtureNote += L", xlsxFilterUI=" +
+                                std::to_wstring(hasValue && filtered && cleared) +
+                                L", xlsxFreezeUI=" +
+                                std::to_wstring(freezeRows && freezeCols && unfreeze);
+                        }
                     };
                     probeWorkbook(L"sample1.xlsx", L"xlsxSample1", nullptr);
                     probeWorkbook(L"sample2.xlsx", L"xlsxSample2", nullptr);

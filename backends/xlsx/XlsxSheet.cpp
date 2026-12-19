@@ -137,6 +137,10 @@ void XlsxSheet::Close() {
     freeze_ = FreezePane{};
     hasFilter_ = false;
     filterRef_.clear();
+    filterColumn_ = -1;
+    filterValue_.clear();
+    freezeRowsUser_ = false;
+    freezeColsUser_ = false;
     maxRow_ = maxCol_ = 0;
     defaultRowH_ = 15.0f * kXlsxPointToDip;
     defaultColW_ = 48.0f * kXlsxPointToDip;
@@ -200,6 +204,8 @@ bool XlsxSheet::Load(XlsxPackage& pkg, const SheetInfo& info, std::wstring& erro
 }
 
 void XlsxSheet::ApplyIndex(IndexState&& state) {
+    if (freezeRowsUser_) state.freeze.ySplit = freeze_.ySplit;
+    if (freezeColsUser_) state.freeze.xSplit = freeze_.xSplit;
     rows_ = std::move(state.rows);
     cols_ = std::move(state.cols);
     rowHeights_ = std::move(state.rowHeights);
@@ -215,6 +221,36 @@ void XlsxSheet::ApplyIndex(IndexState&& state) {
     defaultColW_ = state.defaultColW;
     rowBlocks_.clear();
     cacheStamp_ = 0;
+    ++revision_;
+}
+
+void XlsxSheet::SetFilter(int col, const std::wstring& value) {
+    if (filterColumn_ == col && filterValue_ == value) return;
+    filterColumn_ = col;
+    filterValue_ = value;
+    ++revision_;
+}
+
+void XlsxSheet::ClearFilter() {
+    if (filterColumn_ < 0 && filterValue_.empty()) return;
+    filterColumn_ = -1;
+    filterValue_.clear();
+    ++revision_;
+}
+
+void XlsxSheet::SetFrozenRows(int rows) {
+    rows = std::max(0, rows);
+    if (freeze_.ySplit == rows && freezeRowsUser_) return;
+    freeze_.ySplit = rows;
+    freezeRowsUser_ = true;
+    ++revision_;
+}
+
+void XlsxSheet::SetFrozenColumns(int cols) {
+    cols = std::max(0, cols);
+    if (freeze_.xSplit == cols && freezeColsUser_) return;
+    freeze_.xSplit = cols;
+    freezeColsUser_ = true;
     ++revision_;
 }
 

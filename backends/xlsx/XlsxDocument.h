@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace pent {
@@ -60,6 +61,17 @@ public:
     bool IsIndexing() const;
     bool IndexFailed() const;
     size_t CachedRowBlockCount() const;
+    int GridColumnHeaderAt(int page, const wui::Point& pagePoint) const override;
+    int GridRowHeaderAt(int page, const wui::Point& pagePoint) const override;
+    int GridFilterArrowAt(int page, const wui::Point& pagePoint) const override;
+    float GridChromeHeight() const override;
+    bool SetGridFrozenRows(int rows) override;
+    bool SetGridFrozenColumns(int cols) override;
+    bool SetGridFilter(int col, const std::wstring& value) override;
+    bool ClearGridFilter() override;
+    int GridFilterColumn() const override;
+    std::wstring GridFilterValue() const override;
+    std::vector<std::wstring> GridColumnFilterValues(int col, size_t limit) const override;
     // 0-based sheet row -> virtual page, honouring frozen rows.
     int PageForRow(int row) const;
     int FrozenRows() const { return frozenRows_; }
@@ -73,6 +85,7 @@ private:
     bool EnsureSheet(int index);
     void RebuildVisibleRows() const;
     void SyncSheetState() const;
+    void ClearPageCache() const;
     float PageHeight(const xlsx::XlsxSheet& sheet, int page) const;
     int ScrollStart() const;
     void ApplyConditional(const xlsx::XlsxSheet& sheet, xlsx::XlsxCellStyle& style,
@@ -108,6 +121,9 @@ private:
     int frozenCols_ = 0;
     float gridX_ = 0.0f; // horizontal scroll position, in page points
     mutable std::unordered_map<const xlsx::CondRule*, std::vector<double>> condNumbers_;
+    mutable std::unordered_map<int, std::vector<std::pair<wui::Rect, int>>> columnHeaderHits_;
+    mutable std::unordered_map<int, std::vector<std::pair<wui::Rect, int>>> rowHeaderHits_;
+    mutable std::unordered_map<int, std::vector<std::pair<wui::Rect, int>>> filterArrowHits_;
 };
 
 } // namespace pent
