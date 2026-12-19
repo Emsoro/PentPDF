@@ -573,11 +573,18 @@ int DocumentView::PageStep() const { return Mode() == 1 ? 2 : 1; }
 void DocumentView::UpdatePageFromScroll() {
     if (Mode() != 2 || boxes_.empty()) return;
     const float visibleTop = bounds_.y + 4.0f;
-    int page = boxes_.front().page;
-    for (const auto& b : boxes_) {
-        if (b.chrome) continue;
-        if (b.rect.Bottom() > visibleTop) { page = b.page; break; }
+    // Boxes are sorted top-to-bottom; the pinned grid chrome is appended last.
+    // Binary search instead of scanning every page on each drag/wheel event.
+    size_t lo = 0;
+    size_t hi = boxes_.size();
+    if (hi > 0 && boxes_.back().chrome) --hi;
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (boxes_[mid].rect.Bottom() <= visibleTop) lo = mid + 1;
+        else hi = mid;
     }
+    int page = lo > 0 ? boxes_[lo - 1].page : boxes_.front().page;
+    if (lo < boxes_.size() && !boxes_[lo].chrome) page = boxes_[lo].page;
     PublishPage(page);
 }
 
@@ -603,17 +610,43 @@ float DocumentView::ScrollbarThumbTop() const {
 }
 
 void DocumentView::Layout() {
-    boxes_.clear();
-    contentH_ = 0;
     auto book = CurrentBook();
-    if (!book || !book->doc) return;
+    if (!book || !book->doc) {
+        boxes_.clear();
+        contentH_ = 0;
+        layoutValid_ = false;
+        return;
+    }
     SyncViewport(); // a reflowable book may change its page count here
     if (IsGridDoc()) { ClampScrollX(); ApplyGridOffset(); }
     const int count = book->doc->PageCount();
-    if (count < 1) return;
+    if (count < 1) {
+        boxes_.clear();
+        contentH_ = 0;
+        layoutValid_ = false;
+        return;
+    }
     const float zoom = ViewScale();
     const bool flow = IsFlowDoc();
     const bool grid = IsGridDoc();
+    if (layoutValid_ && layoutDoc_ == book->doc.get() &&
+        layoutMode_ == Mode() && layoutCount_ == count &&
+        std::fabs(layoutZoom_ - zoom) < 0.0001f &&
+        std::fabs(layoutBoundsW_ - bounds_.w) < 0.01f &&
+        std::fabs(layoutBoundsH_ - bounds_.h) < 0.01f &&
+        layoutGrid_ == grid && layoutFlow_ == flow &&
+        (Mode() == 2 || layoutPage_ == page_)) {
+        // Only the scroll offset changed: slide the existing boxes. This is
+        // what wheel and scrollbar drags hit on huge sheets.
+        const float delta = layoutScroll_ - scroll_;
+        if (std::fabs(delta) >= 0.001f)
+            for (auto& box : boxes_)
+                if (!box.chrome) box.rect.y += delta;
+        layoutScroll_ = scroll_;
+        return;
+    }
+    boxes_.clear();
+    contentH_ = 0;
     const float chromeH = grid ? book->doc->GridChromeHeight() * zoom : 0.0f;
     // Flow pages butt against each other in continuous mode so scrolling reads
     // as one column; PDF pages keep the paper gap.
@@ -675,6 +708,17 @@ void DocumentView::Layout() {
         chrome.rect = wui::Rect{bounds_.x, bounds_.y + topInset, s.w, chromeH};
         boxes_.push_back(chrome);
     }
+    layoutValid_ = true;
+    layoutDoc_ = book->doc.get();
+    layoutMode_ = Mode();
+    layoutCount_ = count;
+    layoutPage_ = page_;
+    layoutZoom_ = zoom;
+    layoutBoundsW_ = bounds_.w;
+    layoutBoundsH_ = bounds_.h;
+    layoutScroll_ = scroll_;
+    layoutGrid_ = grid;
+    layoutFlow_ = flow;
 }
 
 const DocumentView::PageBox* DocumentView::BoxFor(int page) const {
@@ -1251,6 +1295,7 @@ void DocumentView::RefreshGrid(bool resetPage) {
         scroll_ = 0.0f;
         PublishScroll();
     }
+    layoutValid_ = false;
     Layout();
     Invalidate(wui::AffectsRender);
 }

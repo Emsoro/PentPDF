@@ -37,7 +37,12 @@ public:
     }
     bool Stream(const std::string& part, const ZipReader::ChunkFn& sink,
                 std::wstring& error) const {
-        return zip_.Stream(part, sink, error);
+        // Worksheets are streamed to a temp file and indexed off-thread, so
+        // the limit here is only a decompression-bomb guard, not a memory cap.
+        // 256 MB truncated large sheets after their first few hundred rows
+        // while <dimension> still advertised the full page count.
+        constexpr uint64_t kMaxStreamBytes = 8ull * 1024 * 1024 * 1024;
+        return zip_.Stream(part, sink, error, kMaxStreamBytes);
     }
     // DOM for a bounded small part; an empty node when missing/corrupt/too big.
     pugi::xml_node Xml(const std::string& part);

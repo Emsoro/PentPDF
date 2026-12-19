@@ -122,6 +122,20 @@ private:
     std::vector<wui::Point> inkPoints_;      // live stroke, page points
     std::vector<PageBox> boxes_;
     float contentH_ = 0;
+    // Cached inputs of the last full Layout(). Scrolling only translates the
+    // page boxes; rebuilding 30k+ boxes (and re-measuring every page) on every
+    // scroll frame made large spreadsheets crawl.
+    bool layoutValid_ = false;
+    const IDocument* layoutDoc_ = nullptr;
+    int layoutMode_ = -1;
+    int layoutCount_ = 0;
+    int layoutPage_ = 0;
+    float layoutZoom_ = 0.0f;
+    float layoutBoundsW_ = 0.0f;
+    float layoutBoundsH_ = 0.0f;
+    float layoutScroll_ = 0.0f;
+    bool layoutGrid_ = false;
+    bool layoutFlow_ = false;
     std::unique_ptr<wui::OverlayLayer> ownedLayer_;
     std::unique_ptr<wui::OverlayLayer> retiredLayer_;
 };
