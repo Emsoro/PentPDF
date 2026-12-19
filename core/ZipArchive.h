@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -51,6 +52,12 @@ public:
               uint64_t maxBytes = 256ull * 1024 * 1024) const;
     bool Read(const Entry& entry, std::string& out, std::wstring& error,
               uint64_t maxBytes = 256ull * 1024 * 1024) const;
+    // Streams one entry's uncompressed bytes in bounded chunks. The callback
+    // returns false to stop early (for cancellation); in that case Stream
+    // returns false without setting `error`.
+    using ChunkFn = std::function<bool(const char* data, size_t size)>;
+    bool Stream(const std::string& name, const ChunkFn& sink, std::wstring& error,
+                uint64_t maxBytes = 256ull * 1024 * 1024) const;
 
 private:
     std::vector<uint8_t> bytes_;

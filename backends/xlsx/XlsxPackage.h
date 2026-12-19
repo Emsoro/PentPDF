@@ -31,6 +31,14 @@ public:
     bool Read(const std::string& part, std::string& out, std::wstring& error) const {
         return zip_.Read(part, out, error);
     }
+    uint64_t PartSize(const std::string& part) const {
+        const ZipReader::Entry* e = zip_.Find(part);
+        return e ? e->uncompressed : 0;
+    }
+    bool Stream(const std::string& part, const ZipReader::ChunkFn& sink,
+                std::wstring& error) const {
+        return zip_.Stream(part, sink, error);
+    }
     // DOM for a bounded small part; an empty node when missing/corrupt/too big.
     pugi::xml_node Xml(const std::string& part);
 

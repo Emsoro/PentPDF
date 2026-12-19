@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <sstream>
 
@@ -12,6 +13,22 @@ namespace {
 
 constexpr int kRowBlockSize = 256;
 constexpr size_t kMaxCachedRowBlocks = 32;
+// Worksheets above this uncompressed size are streamed to a temp file and
+// indexed by a worker thread; small ones are cheaper to index synchronously.
+constexpr uint64_t kBackgroundIndexThreshold = 2ull * 1024 * 1024;
+constexpr size_t kInitialPrefixRows = 256;
+constexpr size_t kInitialPrefixLimit = 8ull * 1024 * 1024;
+
+std::wstring MakeSheetTempPath() {
+    static std::atomic<uint64_t> counter{0};
+    wchar_t dir[MAX_PATH]{};
+    const DWORD n = GetTempPathW(MAX_PATH, dir);
+    std::wstring path(n > 0 ? std::wstring(dir, n) : std::wstring(L"."));
+    if (!path.empty() && path.back() != L'\\' && path.back() != L'/') path.push_back(L'\\');
+    path += L"pentpdf_xlsx_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+            std::to_wstring(++counter) + L".xml";
+    return path;
+}
 
 int LetterValue(char c) {
     if (c >= 'a') c = static_cast<char>(c - 'a' + 'A');
@@ -79,6 +96,32 @@ int XlsxSheet::ColFromRef(const std::string& ref, int& row) const {
 }
 
 void XlsxSheet::Close() {
+    cancel_.store(true);
+    stateCv_.notify_all();
+    if (worker_.joinable()) worker_.join();
+
+    if (mappedData_) UnmapViewOfFile(mappedData_);
+    if (mappedHandle_) CloseHandle(static_cast<HANDLE>(mappedHandle_));
+    if (fileRead_) CloseHandle(static_cast<HANDLE>(fileRead_));
+    if (fileWrite_) CloseHandle(static_cast<HANDLE>(fileWrite_));
+    if (!tempPath_.empty()) DeleteFileW(tempPath_.c_str());
+    mappedData_ = nullptr;
+    mappedHandle_ = nullptr;
+    fileRead_ = nullptr;
+    fileWrite_ = nullptr;
+    mappedSize_ = 0;
+    xmlSize_ = 0;
+    tempPath_.clear();
+    background_ = false;
+    cancel_.store(false);
+    indexDone_.store(true);
+    indexFailed_.store(false);
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        initialReady_ = false;
+        pending_.reset();
+    }
+
     xml_.clear();
     shared_ = nullptr;
     rows_.clear();
@@ -108,9 +151,81 @@ bool XlsxSheet::Load(XlsxPackage& pkg, const SheetInfo& info, std::wstring& erro
     shared_ = &pkg.SharedStrings();
     LoadDxfs(pkg, pkg.StylesPart());
 
-    if (!pkg.Read(info.part, xml_, error)) return false;
-    ParseIndex(xml_);
-    revision_ = 1;
+    const auto loadSynchronously = [&]() -> bool {
+        if (!pkg.Read(info.part, xml_, error)) return false;
+        IndexState state;
+        ParseIndex(xml_, state);
+        ApplyIndex(std::move(state));
+        indexDone_.store(true);
+        return true;
+    };
+
+    if (pkg.PartSize(info.part) <= kBackgroundIndexThreshold) return loadSynchronously();
+
+    tempPath_ = MakeSheetTempPath();
+    HANDLE writer = CreateFileW(tempPath_.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (writer == INVALID_HANDLE_VALUE) {
+        tempPath_.clear();
+        return loadSynchronously();
+    }
+    HANDLE reader = CreateFileW(tempPath_.c_str(), GENERIC_READ,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (reader == INVALID_HANDLE_VALUE) {
+        CloseHandle(writer);
+        DeleteFileW(tempPath_.c_str());
+        tempPath_.clear();
+        return loadSynchronously();
+    }
+    fileWrite_ = writer;
+    fileRead_ = reader;
+    background_ = true;
+    cancel_.store(false);
+    indexDone_.store(false);
+    indexFailed_.store(false);
+    initialReady_ = false;
+    worker_ = std::thread(&XlsxSheet::IndexWorker, this, &pkg, info.part);
+
+    std::unique_lock<std::mutex> lock(stateMutex_);
+    stateCv_.wait(lock, [&] { return initialReady_ || indexDone_.load(); });
+    lock.unlock();
+    if (indexFailed_.load() && rows_.empty()) {
+        error = L"Cannot read worksheet data";
+        return false;
+    }
+    return true;
+}
+
+void XlsxSheet::ApplyIndex(IndexState&& state) {
+    rows_ = std::move(state.rows);
+    cols_ = std::move(state.cols);
+    rowHeights_ = std::move(state.rowHeights);
+    hiddenRows_ = std::move(state.hiddenRows);
+    merges_ = std::move(state.merges);
+    condRules_ = std::move(state.condRules);
+    freeze_ = std::move(state.freeze);
+    hasFilter_ = state.hasFilter;
+    filterRef_ = std::move(state.filterRef);
+    maxRow_ = state.maxRow;
+    maxCol_ = state.maxCol;
+    defaultRowH_ = state.defaultRowH;
+    defaultColW_ = state.defaultColW;
+    rowBlocks_.clear();
+    cacheStamp_ = 0;
+    ++revision_;
+}
+
+bool XlsxSheet::ConsumePendingIndex() {
+    std::unique_ptr<IndexState> state;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        if (!pending_) return false;
+        state = std::move(pending_);
+    }
+    ApplyIndex(std::move(*state));
     return true;
 }
 
@@ -153,10 +268,22 @@ void XlsxSheet::LoadDxfs(XlsxPackage& pkg, const std::string& part) {
 // Index pass: record every row's XML byte range and all sheet metadata, but do
 // not materialise cell values. Cell parsing happens later for just the row
 // blocks that are actually visible.
-void XlsxSheet::ParseIndex(std::string_view xml) {
+void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
+    auto& rows_ = out.rows;
+    auto& cols_ = out.cols;
+    auto& rowHeights_ = out.rowHeights;
+    auto& hiddenRows_ = out.hiddenRows;
+    auto& merges_ = out.merges;
+    auto& condRules_ = out.condRules;
+    auto& freeze_ = out.freeze;
+    auto& hasFilter_ = out.hasFilter;
+    auto& filterRef_ = out.filterRef;
+    auto& maxRow_ = out.maxRow;
+    auto& maxCol_ = out.maxCol;
+    auto& defaultRowH_ = out.defaultRowH;
+    auto& defaultColW_ = out.defaultColW;
+
     rows_.clear();
-    rowBlocks_.clear();
-    cacheStamp_ = 0;
     cols_.clear();
     rowHeights_.clear();
     hiddenRows_.clear();
@@ -337,6 +464,144 @@ void XlsxSheet::ParseIndex(std::string_view xml) {
     });
 }
 
+// Background indexer for large worksheets: inflate the part to a temporary
+// file, publish a first-screen prefix as soon as enough rows are available,
+// then finish parsing metadata and the complete row index off the UI thread.
+void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
+    bool published = false;
+    bool writeFailed = false;
+    size_t rowEnds = 0;
+    size_t scanPos = 0;
+    std::string prefix;
+
+    auto publishInitial = [&](size_t end) {
+        if (published || end == 0) return;
+        IndexState initial;
+        ParseIndex(std::string_view(prefix).substr(0, end), initial);
+        FlushFileBuffers(static_cast<HANDLE>(fileWrite_));
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        ApplyIndex(std::move(initial));
+        initialReady_ = true;
+        published = true;
+        stateCv_.notify_all();
+    };
+
+    const auto sink = [&](const char* data, size_t size) -> bool {
+        if (cancel_.load()) return false;
+        DWORD written = 0;
+        if (size > 0 &&
+            (!WriteFile(static_cast<HANDLE>(fileWrite_), data, static_cast<DWORD>(size),
+                        &written, nullptr) || written != size)) {
+            writeFailed = true;
+            return false;
+        }
+        xmlSize_ += size;
+        if (!published) {
+            prefix.append(data, size);
+            size_t p = scanPos;
+            while ((p = prefix.find("</row>", p)) != std::string::npos) {
+                p += 6;
+                scanPos = p;
+                ++rowEnds;
+            }
+            if (rowEnds >= kInitialPrefixRows ||
+                (prefix.size() >= kInitialPrefixLimit && rowEnds > 0)) {
+                publishInitial(scanPos);
+                prefix.clear();
+                prefix.shrink_to_fit();
+            } else if (prefix.size() >= kInitialPrefixLimit) {
+                // Pathological single rows: stop buffering and wait for the
+                // complete index at the end of the stream.
+                prefix.clear();
+                scanPos = 0;
+                rowEnds = 0;
+            }
+        }
+        return true;
+    };
+
+    std::wstring streamError;
+    const bool ok = pkg->Stream(part, sink, streamError);
+    if (cancel_.load()) {
+        stateCv_.notify_all();
+        return;
+    }
+
+    if (ok && !writeFailed) {
+        FlushFileBuffers(static_cast<HANDLE>(fileWrite_));
+        HANDLE mapping = CreateFileMappingW(static_cast<HANDLE>(fileWrite_), nullptr,
+                                            PAGE_READONLY, 0, 0, nullptr);
+        const char* view = mapping
+            ? static_cast<const char*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0)) : nullptr;
+        if (view) {
+            IndexState complete;
+            ParseIndex(std::string_view(view, static_cast<size_t>(xmlSize_)), complete);
+            {
+                std::lock_guard<std::mutex> lock(stateMutex_);
+                mappedHandle_ = mapping;
+                mappedData_ = view;
+                mappedSize_ = xmlSize_;
+                if (!published) {
+                    ApplyIndex(std::move(complete));
+                    published = true;
+                } else {
+                    pending_ = std::make_unique<IndexState>(std::move(complete));
+                }
+                initialReady_ = true;
+                indexDone_.store(true);
+                stateCv_.notify_all();
+            }
+            return;
+        }
+        if (mapping) CloseHandle(mapping);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        if (!published && !prefix.empty()) {
+            IndexState initial;
+            ParseIndex(prefix, initial);
+            ApplyIndex(std::move(initial));
+        }
+        indexFailed_.store(!ok || writeFailed);
+        initialReady_ = true;
+        indexDone_.store(true);
+    }
+    stateCv_.notify_all();
+}
+
+bool XlsxSheet::ReadXmlRange(uint64_t begin, uint64_t end, std::string& out) const {
+    out.clear();
+    if (begin >= end) return false;
+    const uint64_t length = end - begin;
+    if (length > 0x7FFFFFFFull) return false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        if (mappedData_) {
+            if (end > mappedSize_) return false;
+            out.assign(mappedData_ + begin, static_cast<size_t>(length));
+            return true;
+        }
+    }
+    if (!xml_.empty()) {
+        if (end > xml_.size()) return false;
+        out.assign(xml_.data() + begin, static_cast<size_t>(length));
+        return true;
+    }
+    if (!fileRead_) return false;
+    out.resize(static_cast<size_t>(length));
+    OVERLAPPED ov{};
+    ov.Offset = static_cast<DWORD>(begin & 0xFFFFFFFFull);
+    ov.OffsetHigh = static_cast<DWORD>(begin >> 32);
+    DWORD got = 0;
+    if (!ReadFile(static_cast<HANDLE>(fileRead_), out.data(),
+                  static_cast<DWORD>(length), &got, &ov) || got != length) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
 // Parse just the <row> elements in one XML range into compact cells.
 void XlsxSheet::ParseRows(std::string_view xml, int fallbackRow, std::vector<XlsxCell>& out) const {
     FastXml x(xml);
@@ -468,10 +733,10 @@ std::shared_ptr<const XlsxSheet::RowBlock> XlsxSheet::EnsureRowBlock(int block) 
     auto begin = std::lower_bound(rows_.begin(), rows_.end(), firstRow,
                                   [](const RowSpan& s, int row) { return s.row < row; });
     for (auto r = begin; r != rows_.end() && r->row < lastRow; ++r) {
-        if (r->end <= r->begin || r->end > xml_.size()) continue;
-        ParseRows(std::string_view(xml_).substr(static_cast<size_t>(r->begin),
-                                                static_cast<size_t>(r->end - r->begin)),
-                  r->row, parsed->cells);
+        if (r->end <= r->begin) continue;
+        std::string fragment;
+        if (!ReadXmlRange(r->begin, r->end, fragment)) continue;
+        ParseRows(fragment, r->row, parsed->cells);
     }
     std::sort(parsed->cells.begin(), parsed->cells.end());
 

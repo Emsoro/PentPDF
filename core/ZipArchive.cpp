@@ -351,4 +351,59 @@ bool ZipReader::Read(const Entry& e, std::string& out, std::wstring& error,
     return true;
 }
 
+bool ZipReader::Stream(const std::string& name, const ChunkFn& sink,
+                       std::wstring& error, uint64_t maxBytes) const {
+    const Entry* e = Find(name);
+    if (!e) { error = L"ZIP entry not found: " + std::wstring(name.begin(), name.end()); return false; }
+    if (!InRange(e->dataOffset, e->compressed, bytes_.size())) {
+        error = L"Corrupt ZIP entry data";
+        return false;
+    }
+    const uint8_t* src = &bytes_[static_cast<size_t>(e->dataOffset)];
+    if (e->method == 0) {
+        if (e->compressed > maxBytes) { error = L"XLSX part exceeds the size limit"; return false; }
+        return e->compressed == 0 || sink(reinterpret_cast<const char*>(src),
+                                          static_cast<size_t>(e->compressed));
+    }
+    if (e->method != 8) { error = L"Unsupported ZIP compression method"; return false; }
+
+    z_stream zs{};
+    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) { error = L"zlib initialisation failed"; return false; }
+    zs.next_in = const_cast<Bytef*>(src);
+    zs.avail_in = static_cast<uInt>(e->compressed);
+
+    std::vector<char> chunk(64 * 1024);
+    uint64_t total = 0;
+    int result = Z_OK;
+    while (true) {
+        zs.next_out = reinterpret_cast<Bytef*>(chunk.data());
+        zs.avail_out = static_cast<uInt>(chunk.size());
+        result = inflate(&zs, Z_NO_FLUSH);
+        const size_t produced = chunk.size() - zs.avail_out;
+        total += produced;
+        if (total > maxBytes) {
+            inflateEnd(&zs);
+            error = L"XLSX part expands beyond the size limit";
+            return false;
+        }
+        if (produced > 0 && !sink(chunk.data(), produced)) {
+            inflateEnd(&zs); // cancellation, not corruption
+            return false;
+        }
+        if (result == Z_STREAM_END) break;
+        if (result != Z_OK && result != Z_BUF_ERROR) {
+            inflateEnd(&zs);
+            error = L"Corrupt XLSX ZIP part";
+            return false;
+        }
+        if (zs.avail_in == 0 && produced == 0) {
+            inflateEnd(&zs);
+            error = L"Corrupt XLSX ZIP part";
+            return false;
+        }
+    }
+    inflateEnd(&zs);
+    return true;
+}
+
 } // namespace pent

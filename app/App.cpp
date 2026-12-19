@@ -21,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -967,6 +968,72 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             std::to_wstring(openMs) + L"/" + std::to_wstring(jumpMs) +
                             L", xlsxJumpPage=" + std::to_wstring(jumpPage) + L"/" +
                             std::to_wstring(bigPages);
+                    }
+
+                    // Background indexing: a 12,000-row worksheet above the
+                    // streaming threshold must finish off the UI thread, apply
+                    // late metadata (filter/merge/conditional formats), and keep
+                    // the row-block cache bounded while scrolling through it.
+                    const std::wstring xstream = FindFixture(L"stream.xlsx");
+                    if (!xstream.empty()) {
+                        pent::ReaderVm svm;
+                        std::wstring streamError;
+                        const bool opened = svm.LoadPath(xstream, streamError);
+                        auto sbook = pent::AsBook(svm.Book.Get());
+                        auto* sd = sbook && sbook->doc
+                            ? dynamic_cast<pent::XlsxDocument*>(sbook->doc.get()) : nullptr;
+                        if (opened && sd) {
+                            const bool background = sd->UsedBackgroundIndex();
+                            // The first page must be usable while the worker is
+                            // still indexing the rest of the sheet.
+                            std::wstring earlyText;
+                            if (const auto early = sbook->doc->RenderPage(1, 1.0f, 1.0f)) {
+                                for (const auto& span : early->spans)
+                                    if (span.index >= 0) earlyText += span.text + L'\t';
+                            }
+                            const bool fastFirst =
+                                earlyText.find(L"编号") != std::wstring::npos &&
+                                earlyText.find(L"行-2") != std::wstring::npos;
+                            const auto deadline = std::chrono::steady_clock::now() +
+                                                  std::chrono::seconds(10);
+                            while (sd->IsIndexing() &&
+                                   std::chrono::steady_clock::now() < deadline) {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                            }
+                            const bool finished = !sd->IsIndexing() && !sd->IndexFailed();
+                            const int pages = sbook->doc->PageCount();
+                            const int lastPage = pages;
+                            const auto lpage = sbook->doc->RenderPage(lastPage, 1.0f, 1.0f);
+                            std::wstring ltext;
+                            bool highlight = false;
+                            if (lpage) {
+                                for (const auto& span : lpage->spans) {
+                                    if (span.index >= 0) ltext += span.text + L'\t';
+                                    if (span.background == 0xFFFFC7CEu) highlight = true;
+                                }
+                            }
+                            for (int p = 1; p <= pages; p += 4)
+                                sbook->doc->RenderPage(p, 1.0f, 1.0f);
+                            const size_t blocks = sd->CachedRowBlockCount();
+                            const int visible = sd->VisibleRowCount();
+                            const bool hidden = sd->ActiveRowHidden(5999) && !sd->ActiveRowHidden(0);
+                            const bool metadata = sd->HasFreeze() && sd->HasFilter() &&
+                                                  sd->HasMerge() && sd->HasConditional();
+                            g_fixtureNote += L", xlsxStream=" +
+                                std::to_wstring(background) + L"/" +
+                                std::to_wstring(finished) + L"/" +
+                                std::to_wstring(hidden) + L"/" +
+                                std::to_wstring(visible) + L"/" +
+                                std::to_wstring(blocks) + L"/" +
+                                std::to_wstring(pages) + L"/" +
+                                std::to_wstring(blocks <= 32) +
+                                L", xlsxStreamMeta=" + std::to_wstring(metadata) +
+                                L", xlsxStreamFirst=" + std::to_wstring(fastFirst) +
+                                L", xlsxStreamEnd=" + std::to_wstring(
+                                    ltext.find(L"END-12000") != std::wstring::npos) +
+                                L", xlsxStreamCf=" + std::to_wstring(highlight) +
+                                L", xlsxStreamPage=" + std::to_wstring(sd->PageForRow(11999));
+                        }
                     }
 
                     const auto xReject = [](const wchar_t* fixture, const wchar_t* needle) {

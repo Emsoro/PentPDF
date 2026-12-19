@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace pent {
@@ -55,16 +56,23 @@ public:
     bool HasFilter() const;
     bool HasConditional() const;
     bool HasMerge() const;
+    bool UsedBackgroundIndex() const;
+    bool IsIndexing() const;
+    bool IndexFailed() const;
+    size_t CachedRowBlockCount() const;
     // 0-based sheet row -> virtual page, honouring frozen rows.
     int PageForRow(int row) const;
     int FrozenRows() const { return frozenRows_; }
     int FrozenCols() const { return frozenCols_; }
+    int VisibleRowCount() const { SyncSheetState(); return static_cast<int>(visibleRows_.size()); }
+    bool ActiveRowHidden(int row) const;
 
 private:
     xlsx::XlsxSheet* Sheet();
     const xlsx::XlsxSheet* Sheet() const;
     bool EnsureSheet(int index);
-    void RebuildVisibleRows();
+    void RebuildVisibleRows() const;
+    void SyncSheetState() const;
     void ApplyConditional(const xlsx::XlsxSheet& sheet, xlsx::XlsxCellStyle& style,
                           const xlsx::XlsxCell* cell, int row, int col) const;
     float Measure(const std::wstring& text, float size, int weight,
@@ -78,9 +86,15 @@ private:
     std::vector<std::shared_ptr<OutlineNode>> outline_;
     int active_ = 0;
 
-    std::vector<int> visibleRows_; // sheet row index for each virtual row
-    std::vector<std::shared_ptr<Page>> pageCache_;
-    std::vector<std::wstring> pageText_;
+    struct PageCacheEntry {
+        uint64_t stamp = 0;
+        std::shared_ptr<Page> page;
+    };
+    mutable std::vector<int> visibleRows_; // sheet row index for each virtual row
+    mutable std::unordered_map<int, PageCacheEntry> pageCache_;
+    mutable uint64_t pageStamp_ = 0;
+    mutable uint64_t sheetRevision_ = 0;
+    mutable int cachedSheet_ = -1;
     float viewportW_ = 680.0f;
     float viewportH_ = 960.0f;
     float rowHeight_ = 15.0f;

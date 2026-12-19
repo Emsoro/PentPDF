@@ -12,6 +12,8 @@
 namespace pent {
 namespace {
 
+constexpr size_t kMaxCachedPages = 16;
+
 std::wstring Fold(const std::wstring& s) {
     std::wstring out;
     out.reserve(s.size());
@@ -51,7 +53,9 @@ bool XlsxDocument::Open(const std::wstring& path, std::wstring& error) {
         outline_.push_back(std::move(node));
     }
 
-    RebuildVisibleRows();
+    cachedSheet_ = -1;
+    sheetRevision_ = 0;
+    SyncSheetState();
     SetViewport(viewportW_, viewportH_, 1.0f);
     (void)t0;
     return true;
@@ -59,7 +63,9 @@ bool XlsxDocument::Open(const std::wstring& path, std::wstring& error) {
 
 void XlsxDocument::Close() {
     pageCache_.clear();
-    pageText_.clear();
+    pageStamp_ = 0;
+    sheetRevision_ = 0;
+    cachedSheet_ = -1;
     outline_.clear();
     sheetCache_.clear();
     sheets_.clear();
@@ -97,7 +103,8 @@ bool XlsxDocument::SetActiveSheet(int index) {
     if (!EnsureSheet(index)) return false;
     active_ = index;
     gridX_ = 0;
-    RebuildVisibleRows();
+    cachedSheet_ = -1;
+    SyncSheetState();
     SetViewport(viewportW_, viewportH_, 1.0f);
     return true;
 }
@@ -122,13 +129,39 @@ bool XlsxDocument::HasMerge() const {
     return s && !s->Merges().empty();
 }
 
+bool XlsxDocument::UsedBackgroundIndex() const {
+    const XlsxSheet* s = Sheet();
+    return s && s->UsedBackgroundIndex();
+}
+
+bool XlsxDocument::IsIndexing() const {
+    const XlsxSheet* s = Sheet();
+    return s && s->IsIndexing();
+}
+
+bool XlsxDocument::IndexFailed() const {
+    const XlsxSheet* s = Sheet();
+    return s && s->IndexFailed();
+}
+
+size_t XlsxDocument::CachedRowBlockCount() const {
+    const XlsxSheet* s = Sheet();
+    return s ? s->CachedRowBlockCount() : 0;
+}
+
+bool XlsxDocument::ActiveRowHidden(int row) const {
+    SyncSheetState();
+    const XlsxSheet* s = Sheet();
+    return s && s->RowHidden(row);
+}
+
 bool XlsxDocument::SetActiveSheetByName(const std::wstring& name) {
     for (size_t i = 0; i < sheets_.size(); ++i)
         if (sheets_[i].name == name) return SetActiveSheet(static_cast<int>(i));
     return false;
 }
 
-void XlsxDocument::RebuildVisibleRows() {
+void XlsxDocument::RebuildVisibleRows() const {
     visibleRows_.clear();
     const XlsxSheet* sheet = Sheet();
     if (!sheet) return;
@@ -139,7 +172,24 @@ void XlsxDocument::RebuildVisibleRows() {
     }
 }
 
+// The worker thread only builds an index; it never mutates the live sheet.
+// Swapping in the finished index happens here, on the UI thread, so every
+// accessor can keep returning plain references without cross-thread races.
+void XlsxDocument::SyncSheetState() const {
+    XlsxSheet* sheet = const_cast<XlsxSheet*>(Sheet());
+    if (!sheet) return;
+    sheet->ConsumePendingIndex();
+    const uint64_t revision = sheet->Revision();
+    if (cachedSheet_ == active_ && revision == sheetRevision_) return;
+    RebuildVisibleRows();
+    pageCache_.clear();
+    pageStamp_ = 0;
+    sheetRevision_ = revision;
+    cachedSheet_ = active_;
+}
+
 void XlsxDocument::SetViewport(float w, float h, float) {
+    SyncSheetState();
     const float nw = w >= 2.0f ? w : viewportW_;
     const float nh = h >= 2.0f ? h : viewportH_;
     const XlsxSheet* sheet = Sheet();
@@ -163,7 +213,7 @@ void XlsxDocument::SetViewport(float w, float h, float) {
     frozenCols_ = nFrozenCols;
     rowsPerBand_ = nBand;
     pageCache_.clear();
-    pageText_.clear();
+    pageStamp_ = 0;
 }
 
 void XlsxDocument::SetGridOffset(float x, float) {
@@ -174,10 +224,11 @@ void XlsxDocument::SetGridOffset(float x, float) {
     // The rendered window depends on the horizontal offset: drop the page cache
     // so the next RenderPage emits the newly visible columns.
     pageCache_.clear();
-    pageText_.clear();
+    pageStamp_ = 0;
 }
 
 float XlsxDocument::GridWidth(float scale) const {
+    SyncSheetState();
     const XlsxSheet* sheet = Sheet();
     if (!sheet) return 0;
     double total = 0;
@@ -198,12 +249,14 @@ int XlsxDocument::PageAtAnchor(const TextAnchor& anchor) const {
 }
 
 int XlsxDocument::PageCount() const {
+    SyncSheetState();
     if (visibleRows_.empty()) return 1;
     return static_cast<int>((visibleRows_.size() + static_cast<size_t>(rowsPerBand_) - 1) /
                             static_cast<size_t>(rowsPerBand_));
 }
 
 int XlsxDocument::PageForRow(int row) const {
+    SyncSheetState();
     if (row < 0 || visibleRows_.empty()) return 1;
     // Frozen rows are always on screen; a hidden row maps to the next visible one.
     const auto it = std::lower_bound(visibleRows_.begin(), visibleRows_.end(), row);
@@ -213,6 +266,7 @@ int XlsxDocument::PageForRow(int row) const {
 }
 
 wui::Size XlsxDocument::PageSize(int page, float scale) const {
+    SyncSheetState();
     if (page < 1 || page > PageCount()) return {};
     return {GridWidth(scale), rowHeight_ * static_cast<float>(rowsPerPage_) * scale};
 }
@@ -330,15 +384,15 @@ void XlsxDocument::ApplyConditional(const XlsxSheet& sheet, XlsxCellStyle& style
 }
 
 std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
+    SyncSheetState();
     if (page < 1 || page > PageCount()) return nullptr;
-    const size_t index = static_cast<size_t>(page - 1);
-    if (index < pageCache_.size() && pageCache_[index]) return pageCache_[index];
+    auto cached = pageCache_.find(page);
+    if (cached != pageCache_.end() && cached->second.page) {
+        cached->second.stamp = ++pageStamp_;
+        return cached->second.page;
+    }
     const XlsxSheet* sheet = Sheet();
     if (!sheet) return nullptr;
-    if (pageCache_.size() != static_cast<size_t>(PageCount())) {
-        pageCache_.assign(static_cast<size_t>(PageCount()), nullptr);
-        pageText_.assign(static_cast<size_t>(PageCount()), std::wstring());
-    }
 
     auto result = std::make_shared<Page>();
     result->flow = true;
@@ -353,7 +407,6 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         frozenW += sheet->ColWidth(c);
     const bool showFilterArrow = sheet->HasAutoFilter() && sheet->FilterHeaderRow() >= 0;
 
-    std::wstring flat;
     int cursor = 0;
     auto emitCell = [&](int row, float y, int col, float drawX, float width) {
         const xlsx::XlsxCell* cell = sheet->FindCell(row, col);
@@ -399,8 +452,6 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
             if (style.fill) span.background = style.fill;
             result->spans.push_back(std::move(span));
 
-            flat += text;
-            flat.push_back(L'\t');
             cursor += static_cast<int>(text.size()) + 1;
 
             if (style.border[0]) result->rules.push_back(wui::Rect{rect.x, rect.y, 1.0f, rect.h});
@@ -453,16 +504,24 @@ std::shared_ptr<Page> XlsxDocument::RenderPage(int page, float scale, float) {
         renderRow(visibleRows_[static_cast<size_t>(vr)],
                   static_cast<float>(frozenRows_ + vr - rowBegin) * rowHeight_);
 
-    if (!flat.empty() && flat.back() == L'\t') { flat.pop_back(); --cursor; }
-
     // Freeze dividers drawn above the grid.
     if (frozenRows_ > 0)
         result->rules.push_back(wui::Rect{0, frozenRows_ * rowHeight_, viewW, 2.0f});
     if (frozenCols_ > 0)
         result->rules.push_back(wui::Rect{frozenW, 0, 2.0f, result->h});
 
-    pageText_[index] = flat;
-    pageCache_[index] = result;
+    while (pageCache_.size() >= kMaxCachedPages) {
+        auto victim = pageCache_.end();
+        for (auto it = pageCache_.begin(); it != pageCache_.end(); ++it)
+            if (victim == pageCache_.end() || it->second.stamp < victim->second.stamp)
+                victim = it;
+        if (victim == pageCache_.end()) break;
+        pageCache_.erase(victim);
+    }
+    PageCacheEntry entry;
+    entry.stamp = ++pageStamp_;
+    entry.page = result;
+    pageCache_[page] = std::move(entry);
     return result;
 }
 

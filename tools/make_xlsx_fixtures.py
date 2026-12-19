@@ -183,6 +183,100 @@ def make_big():
     return path
 
 
+def make_stream():
+    """A >2 MB worksheet with 12,000 rows that exercises background indexing.
+
+    Written as raw OOXML instead of openpyxl so generating the fixture is fast
+    and the exact row count / metadata placement is deterministic.
+    """
+    path = OUT / "stream.xlsx"
+    rows = 12000
+    cols = 11
+    parts = []
+    parts.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+    parts.append('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">')
+    parts.append('<dimension ref="A1:%s%d"/>' % (get_column_letter(cols), rows))
+    parts.append('<sheetViews><sheetView workbookViewId="0">'
+                 '<pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/>'
+                 '</sheetView></sheetViews>')
+    parts.append('<sheetFormatPr defaultRowHeight="15"/>')
+    parts.append('<cols><col min="1" max="1" width="16" customWidth="1"/>'
+                 '<col min="2" max="11" width="10" customWidth="1"/></cols>')
+    parts.append('<sheetData>')
+    header = ["编号", "数值", "列C", "列D", "列E", "列F", "列G", "列H", "列I", "列J", "列K"]
+    parts.append('<row r="1" ht="24" customHeight="1">')
+    for c, title in enumerate(header, 1):
+        ref = "%s1" % get_column_letter(c)
+        parts.append('<c r="%s" t="inlineStr"><is><t>%s</t></is></c>' % (ref, title))
+    parts.append('</row>')
+    for r in range(2, rows + 1):
+        hidden = ' hidden="1"' if r == 6000 else ''
+        parts.append('<row r="%d"%s>' % (r, hidden))
+        label = "END-12000" if r == rows else ("行-%d" % r)
+        parts.append('<c r="A%d" t="inlineStr"><is><t>%s</t></is></c>' % (r, label))
+        for c in range(2, cols + 1):
+            parts.append('<c r="%s%d"><v>%d</v></c>' % (get_column_letter(c), r, r))
+        parts.append('</row>')
+    parts.append('</sheetData>')
+    parts.append('<autoFilter ref="A1:%s%d"/>' % (get_column_letter(cols), rows))
+    parts.append('<mergeCells count="1"><mergeCell ref="A5000:B5000"/></mergeCells>')
+    parts.append('<conditionalFormatting sqref="B2:B%d">'
+                 '<cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan">'
+                 '<formula>11990</formula></cfRule></conditionalFormatting>' % rows)
+    parts.append('</worksheet>')
+    sheet = "".join(parts)
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        '</Types>'
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>'
+    )
+    workbook = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="大表" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    workbook_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '</Relationships>'
+    )
+    styles = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+        '<fills count="2"><fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill></fills>'
+        '<borders count="1"><border/></borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>'
+        '<dxfs count="1"><dxf><fill><patternFill><fgColor rgb="FFFFC7CE"/></patternFill></fill></dxf></dxfs>'
+        '</styleSheet>'
+    )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", root_rels)
+        z.writestr("xl/workbook.xml", workbook)
+        z.writestr("xl/_rels/workbook.xml.rels", workbook_rels)
+        z.writestr("xl/styles.xml", styles)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+    return path
+
+
 def make_broken():
     (OUT / "broken.xlsx").write_bytes(b"this is not a zip file at all")
 
@@ -200,9 +294,10 @@ if __name__ == "__main__":
     make_features()
     make_freeze()
     make_big()
+    make_stream()
     make_broken()
     make_encrypted()
-    for name in ("small.xlsx", "features.xlsx", "freeze.xlsx",
+    for name in ("small.xlsx", "features.xlsx", "freeze.xlsx", "stream.xlsx",
                  "big.xlsx", "broken.xlsx", "encrypted.xlsx"):
         p = OUT / name
         print("%-16s %10d bytes" % (name, p.stat().st_size))

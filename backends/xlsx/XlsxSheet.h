@@ -10,13 +10,17 @@
 #include "XlsxStyles.h"
 #include "XlsxXml.h"
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -66,6 +70,14 @@ public:
     bool Load(XlsxPackage& pkg, const SheetInfo& info, std::wstring& error);
     void Close();
 
+    // Large worksheets are streamed to a temporary file and indexed by a
+    // worker thread. The document calls ConsumePendingIndex() when the worker
+    // finishes; the swap therefore happens only on the UI thread.
+    bool ConsumePendingIndex();
+    bool IsIndexing() const { return !indexDone_.load(); }
+    bool IndexFailed() const { return indexFailed_.load(); }
+    bool UsedBackgroundIndex() const { return background_; }
+
     int MaxRow() const { return maxRow_; } // 0-based, inclusive count of rows
     int MaxCol() const { return maxCol_; }
     float DefaultRowHeight() const { return defaultRowH_; }
@@ -108,9 +120,27 @@ private:
         uint64_t stamp = 0;
         std::shared_ptr<const RowBlock> block;
     };
+    struct IndexState {
+        std::vector<RowSpan> rows;
+        std::vector<ColDef> cols;
+        std::map<int, float> rowHeights;
+        std::set<int> hiddenRows;
+        std::vector<MergeRange> merges;
+        std::vector<CondRule> condRules;
+        FreezePane freeze;
+        bool hasFilter = false;
+        std::string filterRef;
+        int maxRow = 0;
+        int maxCol = 0;
+        float defaultRowH = 15.0f;
+        float defaultColW = 48.0f;
+    };
 
     void LoadDxfs(XlsxPackage& pkg, const std::string& part);
-    void ParseIndex(std::string_view xml);
+    void ParseIndex(std::string_view xml, IndexState& out) const;
+    void ApplyIndex(IndexState&& state);
+    void IndexWorker(XlsxPackage* pkg, std::string part);
+    bool ReadXmlRange(uint64_t begin, uint64_t end, std::string& out) const;
     void ParseRows(std::string_view xml, int fallbackRow,
                    std::vector<XlsxCell>& out) const;
     std::shared_ptr<const RowBlock> EnsureRowBlock(int block) const;
@@ -118,6 +148,13 @@ private:
 
     std::wstring name_;
     std::string xml_;
+    std::wstring tempPath_;
+    void* fileWrite_ = nullptr;
+    void* fileRead_ = nullptr;
+    void* mappedHandle_ = nullptr;
+    const char* mappedData_ = nullptr;
+    uint64_t mappedSize_ = 0;
+    uint64_t xmlSize_ = 0;
     const std::vector<std::string>* shared_ = nullptr;
     std::vector<RowSpan> rows_;
     mutable std::unordered_map<int, CachedBlock> rowBlocks_;
@@ -137,6 +174,16 @@ private:
     float defaultRowH_ = 15.0f;
     float defaultColW_ = 48.0f;
     uint64_t revision_ = 0;
+
+    bool background_ = false;
+    std::thread worker_;
+    std::atomic<bool> cancel_{false};
+    std::atomic<bool> indexDone_{true};
+    std::atomic<bool> indexFailed_{false};
+    mutable std::mutex stateMutex_;
+    std::condition_variable stateCv_;
+    bool initialReady_ = false;
+    std::unique_ptr<IndexState> pending_;
 };
 
 } // namespace xlsx
