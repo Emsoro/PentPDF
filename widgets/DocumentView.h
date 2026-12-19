@@ -22,6 +22,8 @@ public:
     void OnPointerDown(const wui::Point& local) override;
     void OnPointerMove(const wui::Point& local) override;
     void OnPointerUp(const wui::Point& local) override;
+    wui::PointerCursor Cursor() const override;
+    wui::PointerCursor CursorAt(const wui::Point& local) const override;
     bool OnPointerWheel(float deltaLines) override;
     bool OnContextMenuRequest(const wui::Point& local) override;
     bool OnKeyDown(int vk, int modifiers) override;

@@ -1051,7 +1051,8 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
                         // looked like one thick row every rowsPerBand rows.
                         // The pinned chrome overlay already draws the divider;
                         // page-local copies are redundant for non-chrome boxes.
-                        if (gridDoc && !box.chrome && Mode() == 2 && rule.h >= 1.5f) continue;
+                        if (gridDoc && !box.chrome && Mode() == 2 &&
+                            rule.h >= 1.5f && rule.w >= 1.5f) continue;
                         ctx.FillRect(wui::Rect{dest.x + rule.x * scale, dest.y + rule.y * scale,
                                                std::max(1.0f, rule.w * scale),
                                                std::max(1.0f, rule.h * scale)},
@@ -1324,6 +1325,23 @@ void DocumentView::RefreshGridColumns() {
     ClampScrollX();
     ApplyGridOffset();
     Invalidate(wui::AffectsRender);
+}
+
+wui::PointerCursor DocumentView::Cursor() const {
+    if (colResize_ >= 0) return wui::PointerCursor::HorizontalResize;
+    return wui::PointerCursor::Default;
+}
+
+wui::PointerCursor DocumentView::CursorAt(const wui::Point& local) const {
+    if (colResize_ >= 0) return wui::PointerCursor::HorizontalResize;
+    auto book = CurrentBook();
+    if (!book || !book->doc || !book->doc->IsGrid()) return wui::PointerCursor::Default;
+    const PageBox* chrome = ChromeBox();
+    if (!chrome || !chrome->rect.Contains(local)) return wui::PointerCursor::Default;
+    const_cast<IDocument*>(book->doc.get())->RenderPage(chrome->page, ViewScale(), DeviceScale());
+    if (book->doc->GridColumnBoundaryAt(chrome->page, ToPagePoint(local, *chrome)) >= 0)
+        return wui::PointerCursor::HorizontalResize;
+    return wui::PointerCursor::Default;
 }
 
 void DocumentView::ShowFilterMenu(const wui::Point& local, int col) {
