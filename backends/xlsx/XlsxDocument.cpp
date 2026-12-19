@@ -376,6 +376,16 @@ float XlsxDocument::GridChromeHeight() const {
     return height;
 }
 
+float XlsxDocument::GridFrozenWidth() const {
+    SyncSheetState();
+    const XlsxSheet* sheet = Sheet();
+    if (!sheet) return 0.0f;
+    float width = kXlsxRowHeaderWidth;
+    for (int col = 0; col < frozenCols_ && col < sheet->MaxCol(); ++col)
+        width += sheet->ColWidth(col);
+    return width;
+}
+
 bool XlsxDocument::SetGridFrozenRows(int rows) {
     XlsxSheet* sheet = Sheet();
     if (!sheet) return false;

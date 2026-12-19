@@ -65,6 +65,7 @@ public:
     int GridRowHeaderAt(int page, const wui::Point& pagePoint) const override;
     int GridFilterArrowAt(int page, const wui::Point& pagePoint) const override;
     float GridChromeHeight() const override;
+    float GridFrozenWidth() const override;
     bool SetGridFrozenRows(int rows) override;
     bool SetGridFrozenColumns(int cols) override;
     bool SetGridFilter(int col, const std::wstring& value) override;

@@ -845,6 +845,8 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
     const bool gridDoc = IsGridDoc();
     const float chromeH = gridDoc && book && book->doc
         ? book->doc->GridChromeHeight() * scale : 0.0f;
+    const float gridFrozenW = gridDoc && book && book->doc
+        ? book->doc->GridFrozenWidth() * scale : 0.0f;
     ctx.PushClip(bounds_);
 
     auto paintInk = [&](const std::vector<wui::Point>& pts, const wui::Color& c,
@@ -921,80 +923,106 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
         const wui::Rect dest{r.x, r.y, s.w, s.h};
         const auto page = book->doc->RenderPage(box.page, scale, DeviceScale());
         if (page && page->flow) {
-            bool gridClip = false;
+            auto paintFlow = [&]() {
+                // EPUB: no PDFium bitmap — the flow layout paints its own text.
+                ctx.FillRect(dest, wui::Color{1.0f, 1.0f, 1.0f, 1.0f});
+                // Note/sidebar frames sit behind the text.
+                for (const auto& frame : page->boxes) {
+                    const wui::Rect r{dest.x + frame.rect.x * scale,
+                                      dest.y + frame.rect.y * scale,
+                                      frame.rect.w * scale, frame.rect.h * scale};
+                    if ((frame.fill >> 24) != 0) ctx.FillRect(r, ArgbToColor(frame.fill));
+                    if (frame.borderWidth > 0 && (frame.border >> 24) != 0)
+                        ctx.StrokeRect(r, ArgbToColor(frame.border),
+                                       std::max(1.0f, frame.borderWidth * scale), 0.0f);
+                }
+                for (const auto& image : page->images) {
+                    if (!image.bitmap || !image.bitmap->Valid()) continue;
+                    ctx.DrawBitmap(image.bitmap.get(),
+                                   wui::Rect{dest.x + image.rect.x * scale,
+                                             dest.y + image.rect.y * scale,
+                                             image.rect.w * scale, image.rect.h * scale});
+                }
+                for (const auto& rule : page->rules) {
+                    ctx.FillRect(wui::Rect{dest.x + rule.x * scale, dest.y + rule.y * scale,
+                                           std::max(1.0f, rule.w * scale),
+                                           std::max(1.0f, rule.h * scale)},
+                                 wui::Color{0.72f, 0.74f, 0.78f, 1.0f});
+                }
+                for (const auto& span : page->spans) {
+                    if (!span.paint) continue;
+                    // Draw into the rest of the line, not into the tightly measured
+                    // span box: DWrite word-wraps at the rect edge, and a rounded
+                    // measurement would push the last word onto a second line inside
+                    // the box -- visibly overlapping the next line.
+                    const float x = dest.x + span.rect.x * scale;
+                    const float y = dest.y + span.rect.y * scale;
+                    float width = std::max(span.rect.w * scale + 1.0f, dest.Right() - x);
+                    const float height = span.rect.h * scale;
+                    const float clipW = span.clipWidth > 0
+                        ? std::max(1.0f, span.clipWidth * scale) : 0.0f;
+                    if (span.wrapText && clipW > 0) width = clipW;
+                    // DOCX highlight / character shading sits behind the glyphs.
+                    // EPUB spans leave background == 0, so nothing changes for them.
+                    if ((span.background >> 24) != 0)
+                        ctx.FillRect(wui::Rect{x, y, span.rect.w * scale, height},
+                                     ArgbToColor(span.background));
+                    if (clipW > 0)
+                        ctx.PushClip(wui::Rect{x, y, clipW, height});
+                    ctx.DrawText(span.text, wui::Rect{x, y, width, height},
+                                 ArgbToColor(span.color), span.fontSize * scale, span.weight,
+                                 wui::TextAlign::Left, span.family, span.italic);
+                    // Underline / strike-through are drawn as rules in the span's
+                    // own colour (annotations add their coloured marks on top).
+                    const wui::Color lineColor = ArgbToColor(span.color);
+                    if (span.underline)
+                        ctx.DrawLine(wui::Point{x, y + height - std::max(1.0f, 1.0f * scale)},
+                                     wui::Point{x + span.rect.w * scale,
+                                                y + height - std::max(1.0f, 1.0f * scale)},
+                                     lineColor, std::max(1.0f, 1.0f * scale));
+                    if (span.strike) {
+                        const float mid = y + height * 0.55f;
+                        ctx.DrawLine(wui::Point{x, mid},
+                                     wui::Point{x + span.rect.w * scale, mid},
+                                     lineColor, std::max(1.0f, 1.0f * scale));
+                    }
+                    if (clipW > 0) ctx.PopClip();
+                }
+            };
+
             if (gridDoc) {
-                const wui::Rect clip = box.chrome
+                const wui::Rect viewClip = box.chrome
                     ? wui::Rect{dest.x, dest.y, dest.w, chromeH}
                     : wui::Rect{dest.x, dest.y + chromeH, dest.w,
                                 std::max(0.0f, dest.h - chromeH)};
-                ctx.PushClip(clip);
-                gridClip = true;
-            }
-            // EPUB: no PDFium bitmap — the flow layout paints its own text.
-            ctx.FillRect(dest, wui::Color{1.0f, 1.0f, 1.0f, 1.0f});
-            // Note/sidebar frames sit behind the text.
-            for (const auto& frame : page->boxes) {
-                const wui::Rect r{dest.x + frame.rect.x * scale,
-                                  dest.y + frame.rect.y * scale,
-                                  frame.rect.w * scale, frame.rect.h * scale};
-                if ((frame.fill >> 24) != 0) ctx.FillRect(r, ArgbToColor(frame.fill));
-                if (frame.borderWidth > 0 && (frame.border >> 24) != 0)
-                    ctx.StrokeRect(r, ArgbToColor(frame.border),
-                                   std::max(1.0f, frame.borderWidth * scale), 0.0f);
-            }
-            for (const auto& image : page->images) {
-                if (!image.bitmap || !image.bitmap->Valid()) continue;
-                ctx.DrawBitmap(image.bitmap.get(),
-                               wui::Rect{dest.x + image.rect.x * scale,
-                                         dest.y + image.rect.y * scale,
-                                         image.rect.w * scale, image.rect.h * scale});
-            }
-            for (const auto& rule : page->rules) {
-                ctx.FillRect(wui::Rect{dest.x + rule.x * scale, dest.y + rule.y * scale,
-                                       std::max(1.0f, rule.w * scale),
-                                       std::max(1.0f, rule.h * scale)},
-                             wui::Color{0.72f, 0.74f, 0.78f, 1.0f});
-            }
-            for (const auto& span : page->spans) {
-                if (!span.paint) continue;
-                // Draw into the rest of the line, not into the tightly measured
-                // span box: DWrite word-wraps at the rect edge, and a rounded
-                // measurement would push the last word onto a second line inside
-                // the box -- visibly overlapping the next line.
-                const float x = dest.x + span.rect.x * scale;
-                const float y = dest.y + span.rect.y * scale;
-                float width = std::max(span.rect.w * scale + 1.0f, dest.Right() - x);
-                const float height = span.rect.h * scale;
-                const float clipW = span.clipWidth > 0
-                    ? std::max(1.0f, span.clipWidth * scale) : 0.0f;
-                if (span.wrapText && clipW > 0) width = clipW;
-                // DOCX highlight / character shading sits behind the glyphs.
-                // EPUB spans leave background == 0, so nothing changes for them.
-                if ((span.background >> 24) != 0)
-                    ctx.FillRect(wui::Rect{x, y, span.rect.w * scale, height},
-                                 ArgbToColor(span.background));
-                if (clipW > 0)
-                    ctx.PushClip(wui::Rect{x, y, clipW, height});
-                ctx.DrawText(span.text, wui::Rect{x, y, width, height},
-                             ArgbToColor(span.color), span.fontSize * scale, span.weight,
-                             wui::TextAlign::Left, span.family, span.italic);
-                // Underline / strike-through are drawn as rules in the span's
-                // own colour (annotations add their coloured marks on top).
-                const wui::Color lineColor = ArgbToColor(span.color);
-                if (span.underline)
-                    ctx.DrawLine(wui::Point{x, y + height - std::max(1.0f, 1.0f * scale)},
-                                 wui::Point{x + span.rect.w * scale,
-                                            y + height - std::max(1.0f, 1.0f * scale)},
-                                 lineColor, std::max(1.0f, 1.0f * scale));
-                if (span.strike) {
-                    const float mid = y + height * 0.55f;
-                                 ctx.DrawLine(wui::Point{x, mid},
-                                  wui::Point{x + span.rect.w * scale, mid},
-                                  lineColor, std::max(1.0f, 1.0f * scale));
+                const float frozen = std::clamp(gridFrozenW, 0.0f, dest.w);
+                if (viewClip.h > 0.0f) {
+                    if (frozen > 0.0f && frozen < dest.w) {
+                        const wui::Rect leftClip{dest.x, viewClip.y, frozen, viewClip.h};
+                        const wui::Rect rightClip{dest.x + frozen, viewClip.y,
+                                                  dest.w - frozen, viewClip.h};
+                        ctx.PushClip(viewClip);
+                        // Non-frozen columns scroll underneath the frozen panel;
+                        // clip them at its edge so their glyphs never show through
+                        // transparent frozen cells.
+                        ctx.PushClip(rightClip);
+                        paintFlow();
+                        ctx.PopClip();
+                        // Opaque panel first, then the frozen columns on top.
+                        ctx.FillRect(leftClip, wui::Color{1.0f, 1.0f, 1.0f, 1.0f});
+                        ctx.PushClip(leftClip);
+                        paintFlow();
+                        ctx.PopClip();
+                        ctx.PopClip();
+                    } else {
+                        ctx.PushClip(viewClip);
+                        paintFlow();
+                        ctx.PopClip();
+                    }
                 }
-                if (clipW > 0) ctx.PopClip();
+            } else {
+                paintFlow();
             }
-            if (gridClip) ctx.PopClip();
         } else if (page && page->bitmap.Valid()) {
             ctx.DrawBitmap(&page->bitmap, dest);
         }
