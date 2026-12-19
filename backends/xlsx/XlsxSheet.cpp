@@ -154,7 +154,7 @@ bool XlsxSheet::Load(XlsxPackage& pkg, const SheetInfo& info, std::wstring& erro
     const auto loadSynchronously = [&]() -> bool {
         if (!pkg.Read(info.part, xml_, error)) return false;
         IndexState state;
-        ParseIndex(xml_, state);
+        ParseIndex(xml_, state, true);
         ApplyIndex(std::move(state));
         indexDone_.store(true);
         return true;
@@ -289,7 +289,7 @@ void XlsxSheet::LoadDxfs(XlsxPackage& pkg, const std::string& part) {
 // Index pass: record every row's XML byte range and all sheet metadata, but do
 // not materialise cell values. Cell parsing happens later for just the row
 // blocks that are actually visible.
-void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
+void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out, bool complete) const {
     auto& rows_ = out.rows;
     auto& cols_ = out.cols;
     auto& rowHeights_ = out.rowHeights;
@@ -326,6 +326,8 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
     std::string cfSqref;
     size_t activeRule = static_cast<size_t>(-1);
     CondRule* rulePtr = nullptr;
+    int usedMaxRow = 0;
+    int usedMaxCol = 0;
 
     while (x.Next()) {
         const auto type = x.type();
@@ -430,6 +432,8 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
             if (ParseRef(std::string_view(ref), col, row)) {
                 maxRow_ = std::max(maxRow_, row);
                 maxCol_ = std::max(maxCol_, col + 1);
+                usedMaxRow = std::max(usedMaxRow, row);
+                usedMaxCol = std::max(usedMaxCol, col + 1);
             }
         } else if (name == "mergeCell") {
             const std::string ref = x.attr("ref");
@@ -439,6 +443,8 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
                 if (colon == std::string::npos) { c2 = c1; r2 = r1; }
                 else ParseRef(std::string_view(ref).substr(colon + 1), c2, r2);
                 merges_.push_back({r1 - 1, c1, r2 - 1, c2});
+                usedMaxRow = std::max(usedMaxRow, r2);
+                usedMaxCol = std::max(usedMaxCol, c2 + 1);
             }
         } else if (name == "pane") {
             freeze_.xSplit = x.attrInt("xSplit", 0);
@@ -496,6 +502,14 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
                      [](const CondRule& a, const CondRule& b) {
                          return a.priority < b.priority;
                      });
+    // Real-world verification plans often carry formatting-only rows all the
+    // way to row 1,048,576 (or formatting-only columns). Once the complete
+    // index is known, trim the virtual page range to cells and merges that
+    // actually exist instead of showing thousands of blank pages.
+    if (complete) {
+        maxRow_ = usedMaxRow;
+        maxCol_ = usedMaxCol;
+    }
 }
 
 // Background indexer for large worksheets: inflate the part to a temporary
@@ -511,7 +525,7 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
     auto publishInitial = [&](size_t end) {
         if (published || end == 0) return;
         IndexState initial;
-        ParseIndex(std::string_view(prefix).substr(0, end), initial);
+        ParseIndex(std::string_view(prefix).substr(0, end), initial, false);
         FlushFileBuffers(static_cast<HANDLE>(fileWrite_));
         std::lock_guard<std::mutex> lock(stateMutex_);
         ApplyIndex(std::move(initial));
@@ -569,7 +583,7 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
             ? static_cast<const char*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0)) : nullptr;
         if (view) {
             IndexState complete;
-            ParseIndex(std::string_view(view, static_cast<size_t>(xmlSize_)), complete);
+            ParseIndex(std::string_view(view, static_cast<size_t>(xmlSize_)), complete, true);
             {
                 std::lock_guard<std::mutex> lock(stateMutex_);
                 mappedHandle_ = mapping;
@@ -594,7 +608,7 @@ void XlsxSheet::IndexWorker(XlsxPackage* pkg, std::string part) {
         std::lock_guard<std::mutex> lock(stateMutex_);
         if (!published && !prefix.empty()) {
             IndexState initial;
-            ParseIndex(prefix, initial);
+            ParseIndex(prefix, initial, false);
             ApplyIndex(std::move(initial));
         }
         indexFailed_.store(!ok || writeFailed);
