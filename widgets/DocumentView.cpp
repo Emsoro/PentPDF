@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cwctype>
 #include <functional>
 
 namespace pent {
@@ -42,6 +43,359 @@ float DeviceScale() {
     if (dpi == 0) dpi = GetDpiForSystem();
     return dpi == 0 ? 1.0f : static_cast<float>(dpi) / 96.0f;
 }
+
+std::wstring FoldText(const std::wstring& text) {
+    std::wstring out;
+    out.reserve(text.size());
+    for (wchar_t c : text) out.push_back(static_cast<wchar_t>(std::towlower(c)));
+    return out;
+}
+
+float MeasureTextWidth(const std::wstring& text, float size) {
+    if (auto* svc = wui::TextSystem::Get())
+        return svc->Measure(text, size, 400, L"", false).w;
+    return static_cast<float>(text.size()) * size * 0.55f;
+}
+
+// Searchable, height-limited filter value picker. The framework menu layer has
+// no scrolling, and a column like Postcode can contain hundreds of distinct
+// values. This layer keeps the list bounded, draws a scrollbar, and lets the
+// user narrow the values by typing.
+class FilterPickerLayer final : public wui::OverlayLayer {
+public:
+    using Choose = std::function<void(bool all, const std::wstring& value)>;
+
+    FilterPickerLayer(wui::Point anchor, wui::Size available,
+                      std::vector<std::wstring> values, bool filterActive,
+                      std::wstring activeValue, Choose choose,
+                      std::function<void()> onClosed)
+        : anchor_(anchor), available_(available), values_(std::move(values)),
+          filterActive_(filterActive), activeValue_(std::move(activeValue)),
+          choose_(std::move(choose)), onClosed_(std::move(onClosed)) {
+        RebuildRows();
+        ComputeLayout();
+    }
+
+    wui::Rect Bounds() const override { return bounds_; }
+    bool Active() const override { return active_; }
+    bool LightDismiss() const override { return true; }
+    std::wstring AutomationName() const override { return L"Filter"; }
+
+    bool OnWheel(float deltaLines) {
+        if (!NeedScroll()) return true;
+        const int step = std::max(1, static_cast<int>(std::fabs(deltaLines) / 3.0f));
+        scrollRow_ += deltaLines > 0 ? -step : step;
+        ClampScroll();
+        return true;
+    }
+
+    void Paint(wui::PaintCtx& ctx, const wui::ThemePalette& palette) override {
+        using wui::Color;
+        using wui::Rect;
+        using wui::TextAlign;
+        using wui::Token;
+        const Color card = palette.colors[static_cast<int>(Token::CardBackground)];
+        const Color border = palette.colors[static_cast<int>(Token::CardBorder)];
+        const Color textPrimary = palette.colors[static_cast<int>(Token::TextPrimary)];
+        const Color textSecondary = palette.colors[static_cast<int>(Token::TextSecondary)];
+        const Color accent = palette.colors[static_cast<int>(Token::Accent)];
+        const Color hover = palette.colors[static_cast<int>(Token::ControlFillHover)];
+        const Color field = palette.colors[static_cast<int>(Token::ControlFill)];
+
+        ctx.FillRoundRect(bounds_.Inflate(2.0f), 7.0f, Color{0, 0, 0, 0.10f});
+        ctx.FillRoundRect(bounds_, 6.0f, card);
+        ctx.StrokeRect(bounds_, border, 1.0f, 6.0f);
+
+        const Rect search{bounds_.x + kPad, bounds_.y + kPad,
+                          bounds_.w - kPad * 2.0f, kSearchH};
+        ctx.FillRoundRect(search, 4.0f, field);
+        ctx.StrokeRect(search, border, 1.0f, 4.0f);
+        const std::wstring label = query_.empty()
+            ? std::wstring(L"搜索筛选值…")
+            : std::wstring(L"搜索: ") + query_ + L"|";
+        ctx.DrawTextSingleLine(label,
+            Rect{search.x + 9.0f, search.y, search.w - 58.0f, search.h},
+            query_.empty() ? textSecondary : textPrimary, 12.0f, 400,
+            TextAlign::Left, L"Segoe UI");
+        if (!query_.empty()) {
+            const std::wstring count = std::to_wstring(rows_.size() - 1);
+            ctx.DrawTextSingleLine(count,
+                Rect{search.Right() - 48.0f, search.y, 40.0f, search.h},
+                textSecondary, 11.0f, 400, TextAlign::Right, L"Segoe UI");
+        }
+
+        ctx.PushClip(listRect_);
+        for (int i = 0; i < visibleRows_; ++i) {
+            const int rowIndex = scrollRow_ + i;
+            if (rowIndex >= static_cast<int>(rows_.size())) break;
+            const Rect row{listRect_.x, listRect_.y + i * kRowH, listRect_.w, kRowH};
+            if (rowIndex == hovered_) ctx.FillRoundRect(row, 4.0f, hover);
+            const bool active = RowActive(rows_[static_cast<size_t>(rowIndex)]);
+            if (active) {
+                ctx.DrawTextSingleLine(L"\u2713", Rect{row.x + 8.0f, row.y, 16.0f, row.h},
+                                       accent, 12.0f, 400, TextAlign::Center, L"Segoe UI");
+            }
+            const float textX = row.x + 28.0f;
+            ctx.DrawTextSingleLine(rows_[static_cast<size_t>(rowIndex)].text,
+                Rect{textX, row.y, std::max(0.0f, row.Right() - textX - 6.0f), row.h},
+                textPrimary, 12.5f, 400, TextAlign::Left, L"Segoe UI");
+        }
+        ctx.PopClip();
+
+        if (NeedScroll()) {
+            const Rect track = ScrollTrack();
+            const Rect thumb = ThumbRect();
+            ctx.FillRoundRect(track, 3.0f, Color{border.r, border.g, border.b, 0.35f});
+            ctx.FillRoundRect(thumb, 3.0f, Color{textSecondary.r, textSecondary.g,
+                                                 textSecondary.b, 0.62f});
+        }
+    }
+
+    bool OnPointerDown(const wui::Point& p) override {
+        if (!bounds_.Contains(p)) {
+            Close();
+            return true;
+        }
+        if (NeedScroll() && ScrollTrack().Contains(p)) {
+            const wui::Rect track = ScrollTrack();
+            const wui::Rect thumb = ThumbRect();
+            if (thumb.Contains(p)) {
+                barGrab_ = p.y - thumb.y;
+            } else {
+                const float travel = std::max(1.0f, track.h - thumb.h);
+                const float t = std::clamp((p.y - track.y - thumb.h * 0.5f) / travel, 0.0f, 1.0f);
+                scrollRow_ = static_cast<int>(std::lround(t * MaxScroll()));
+                barGrab_ = thumb.h * 0.5f;
+            }
+            barDrag_ = true;
+            return true;
+        }
+        if (listRect_.Contains(p)) {
+            const int rowIndex = scrollRow_ +
+                static_cast<int>((p.y - listRect_.y) / kRowH);
+            if (rowIndex >= 0 && rowIndex < static_cast<int>(rows_.size())) {
+                hovered_ = rowIndex;
+                ActivateRow(rowIndex);
+            }
+        }
+        return true;
+    }
+
+    void OnPointerUp(const wui::Point&) override { barDrag_ = false; }
+
+    void OnPointerMove(const wui::Point& p) override {
+        if (barDrag_) {
+            const wui::Rect track = ScrollTrack();
+            const wui::Rect thumb = ThumbRect();
+            const float travel = std::max(1.0f, track.h - thumb.h);
+            const float t = std::clamp((p.y - barGrab_ - track.y) / travel, 0.0f, 1.0f);
+            scrollRow_ = static_cast<int>(std::lround(t * MaxScroll()));
+            return;
+        }
+        if (listRect_.Contains(p)) {
+            const int rowIndex = scrollRow_ + static_cast<int>((p.y - listRect_.y) / kRowH);
+            hovered_ = rowIndex >= 0 && rowIndex < static_cast<int>(rows_.size())
+                ? rowIndex : -1;
+        } else {
+            hovered_ = -1;
+        }
+    }
+
+    bool OnKeyDown(int vk, int modifiers) override {
+        if ((modifiers & (wui::ModCtrl | wui::ModAlt)) != 0) return false;
+        switch (vk) {
+        case wui::KeyEscape:
+            if (!query_.empty()) {
+                query_.clear();
+                RebuildRows();
+                ComputeLayout();
+            } else {
+                Close();
+            }
+            return true;
+        case 0x08: // Backspace
+            if (!query_.empty()) {
+                query_.pop_back();
+                RebuildRows();
+                ComputeLayout();
+            }
+            return true;
+        case wui::KeyUp:
+            MoveHover(-1);
+            return true;
+        case wui::KeyDown:
+            MoveHover(1);
+            return true;
+        case wui::KeyPageUp:
+            scrollRow_ -= visibleRows_;
+            ClampScroll();
+            return true;
+        case wui::KeyPageDown:
+            scrollRow_ += visibleRows_;
+            ClampScroll();
+            return true;
+        case wui::KeyHome:
+            scrollRow_ = 0;
+            hovered_ = 0;
+            return true;
+        case wui::KeyEnd:
+            scrollRow_ = MaxScroll();
+            hovered_ = std::max(0, static_cast<int>(rows_.size()) - 1);
+            return true;
+        case wui::KeyReturn:
+            ActivateRow(hovered_ >= 0 ? hovered_ : 0);
+            return true;
+        default:
+            break;
+        }
+        const UINT ch = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_CHAR);
+        if (ch >= 32 && ch < 0x110000) {
+            query_.push_back(static_cast<wchar_t>(std::towlower(static_cast<wint_t>(ch))));
+            RebuildRows();
+            ComputeLayout();
+        }
+        return true;
+    }
+
+private:
+    struct Row {
+        std::wstring text;
+        bool all = false;
+    };
+
+    static constexpr float kPad = 10.0f;
+    static constexpr float kSearchH = 32.0f;
+    static constexpr float kGap = 6.0f;
+    static constexpr float kRowH = 28.0f;
+    static constexpr float kScrollW = 6.0f;
+    static constexpr int kMaxVisibleRows = 12;
+    static constexpr float kMaxPanelH = 380.0f;
+
+    void RebuildRows() {
+        rows_.clear();
+        rows_.push_back({L"全部", true});
+        const std::wstring needle = FoldText(query_);
+        for (const auto& value : values_) {
+            if (!needle.empty() && FoldText(value).find(needle) == std::wstring::npos)
+                continue;
+            rows_.push_back({value, false});
+        }
+        scrollRow_ = 0;
+        hovered_ = -1;
+        ClampScroll();
+    }
+
+    bool RowActive(const Row& row) const {
+        return row.all ? !filterActive_ : filterActive_ && row.text == activeValue_;
+    }
+
+    int MaxScroll() const {
+        return std::max(0, static_cast<int>(rows_.size()) - visibleRows_);
+    }
+
+    bool NeedScroll() const {
+        return static_cast<int>(rows_.size()) > visibleRows_;
+    }
+
+    void ClampScroll() {
+        scrollRow_ = std::clamp(scrollRow_, 0, MaxScroll());
+    }
+
+    void ComputeLayout() {
+        const float maxH = std::max(80.0f, std::min(available_.h - 16.0f, kMaxPanelH));
+        const float listSpace = maxH - kPad * 2.0f - kSearchH - kGap;
+        const int maxRows = std::max(1, static_cast<int>(listSpace / kRowH));
+        visibleRows_ = std::min(static_cast<int>(rows_.size()), std::min(maxRows, kMaxVisibleRows));
+        visibleRows_ = std::max(1, visibleRows_);
+        const int shown = std::min(static_cast<int>(rows_.size()), visibleRows_);
+        const float wantH = kPad * 2.0f + kSearchH + kGap + shown * kRowH;
+
+        float maxText = MeasureTextWidth(L"搜索筛选值…", 12.0f);
+        for (const auto& row : rows_)
+            maxText = std::max(maxText, MeasureTextWidth(row.text, 12.5f));
+        float wantW = std::clamp(maxText + 28.0f + 22.0f + kScrollW + kPad * 2.0f,
+                                 220.0f, 460.0f);
+        wantW = std::min(wantW, std::max(120.0f, available_.w - 16.0f));
+
+        float x = anchor_.x;
+        if (x + wantW > available_.w) x = anchor_.x - wantW;
+        x = std::clamp(x, 0.0f, std::max(0.0f, available_.w - wantW));
+        float y = anchor_.y;
+        if (y + wantH > available_.h) y = anchor_.y - wantH;
+        y = std::clamp(y, 0.0f, std::max(0.0f, available_.h - wantH));
+        bounds_ = wui::Rect{x, y, wantW, wantH};
+        const float barRoom = static_cast<int>(rows_.size()) > visibleRows_
+            ? kScrollW + 4.0f : 0.0f;
+        listRect_ = wui::Rect{bounds_.x + 4.0f, bounds_.y + kPad + kSearchH + kGap,
+                              bounds_.w - 8.0f - barRoom, shown * kRowH};
+        ClampScroll();
+    }
+
+    wui::Rect ScrollTrack() const {
+        if (!NeedScroll()) return {};
+        return wui::Rect{bounds_.Right() - kPad - kScrollW, listRect_.y,
+                         kScrollW, listRect_.h};
+    }
+
+    wui::Rect ThumbRect() const {
+        const wui::Rect track = ScrollTrack();
+        if (track.h <= 0.0f) return {};
+        const float frac = static_cast<float>(visibleRows_) /
+                           static_cast<float>(std::max<size_t>(1, rows_.size()));
+        const float thumbH = std::max(18.0f, track.h * frac);
+        const float travel = std::max(0.0f, track.h - thumbH);
+        const float t = MaxScroll() > 0
+            ? static_cast<float>(scrollRow_) / static_cast<float>(MaxScroll()) : 0.0f;
+        return wui::Rect{track.x, track.y + t * travel, track.w, thumbH};
+    }
+
+    void MoveHover(int delta) {
+        const int count = static_cast<int>(rows_.size());
+        if (count <= 0) return;
+        if (hovered_ < 0) hovered_ = 0;
+        else hovered_ = (hovered_ + delta + count) % count;
+        if (hovered_ < scrollRow_) scrollRow_ = hovered_;
+        if (hovered_ >= scrollRow_ + visibleRows_)
+            scrollRow_ = hovered_ - visibleRows_ + 1;
+        ClampScroll();
+    }
+
+    void ActivateRow(int rowIndex) {
+        if (rowIndex < 0 || rowIndex >= static_cast<int>(rows_.size())) return;
+        const Row row = rows_[static_cast<size_t>(rowIndex)];
+        const Choose choose = choose_;
+        Close();
+        if (choose) choose(row.all, row.all ? std::wstring() : row.text);
+    }
+
+    void Close() {
+        if (!active_) return;
+        active_ = false;
+        if (onClosed_) {
+            auto cb = std::move(onClosed_);
+            onClosed_ = nullptr;
+            cb();
+        }
+    }
+
+    wui::Point anchor_{};
+    wui::Size available_{1920.0f, 1080.0f};
+    std::vector<std::wstring> values_;
+    std::vector<Row> rows_;
+    std::wstring activeValue_;
+    std::wstring query_;
+    Choose choose_;
+    std::function<void()> onClosed_;
+    wui::Rect bounds_{};
+    wui::Rect listRect_{};
+    bool filterActive_ = false;
+    bool active_ = true;
+    bool barDrag_ = false;
+    float barGrab_ = 0.0f;
+    int scrollRow_ = 0;
+    int visibleRows_ = 1;
+    int hovered_ = -1;
+};
 
 } // namespace
 
@@ -808,68 +1162,33 @@ void DocumentView::ShowFilterMenu(const wui::Point& local, int col) {
     constexpr size_t kMaxFilterValues = 1000;
     std::vector<std::wstring> values =
         book->doc->GridColumnFilterValues(col, kMaxFilterValues + 1);
-    const bool truncated = values.size() > kMaxFilterValues;
-    if (truncated) values.resize(kMaxFilterValues);
+    if (values.size() > kMaxFilterValues) values.resize(kMaxFilterValues);
     const int activeCol = book->doc->GridFilterColumn();
     const std::wstring activeValue = book->doc->GridFilterValue();
-    std::vector<wui::PopupMenuItem> items;
-    wui::PopupMenuItem all;
-    all.text = L"全部";
-    if (activeCol != col || activeValue.empty()) all.text = L"✓ 全部";
-    all.invoke = [this]() {
-        auto current = CurrentBook();
-        if (current && current->doc) current->doc->ClearGridFilter();
-        RefreshGrid(true);
-    };
-    items.push_back(std::move(all));
-    {
-        wui::PopupMenuItem separator;
-        separator.kind = wui::PopupMenuItem::Kind::Separator;
-        items.push_back(std::move(separator));
-    }
-    std::function<void(std::vector<wui::PopupMenuItem>&, size_t)> addValues =
-        [&](std::vector<wui::PopupMenuItem>& out, size_t start) {
-            // Keep one menu page short enough to fit inside the window without
-            // scrolling; extra values live behind the "更多…" submenu.
-            constexpr size_t kPage = 8;
-            const size_t end = std::min(values.size(), start + kPage);
-            for (size_t i = start; i < end; ++i) {
-                const std::wstring& value = values[i];
-                wui::PopupMenuItem item;
-                item.text = value;
-                if (activeCol == col && activeValue == value)
-                    item.text = L"✓ " + value;
-                item.invoke = [this, col, value]() {
-                    auto current = CurrentBook();
-                    if (current && current->doc)
-                        current->doc->SetGridFilter(col, value);
-                    RefreshGrid(true);
-                };
-                out.push_back(std::move(item));
+    const bool filterActive = activeCol == col && !activeValue.empty();
+    const wui::Rect root = Root() ? Root()->Bounds()
+                                  : wui::Rect{0.0f, 0.0f, 1200.0f, 800.0f};
+    retiredLayer_.reset();
+    ownedLayer_ = std::make_unique<FilterPickerLayer>(
+        ToWindow(local), wui::Size{root.w, root.h}, std::move(values),
+        filterActive, activeValue,
+        [this, col](bool all, const std::wstring& value) {
+            auto current = CurrentBook();
+            if (current && current->doc) {
+                if (all) current->doc->ClearGridFilter();
+                else current->doc->SetGridFilter(col, value);
             }
-            if (end < values.size()) {
-                wui::PopupMenuItem more;
-                more.kind = wui::PopupMenuItem::Kind::Submenu;
-                more.text = L"更多…";
-                addValues(more.children, end);
-                out.push_back(std::move(more));
-            }
-        };
-    if (values.empty()) {
-        wui::PopupMenuItem none;
-        none.kind = wui::PopupMenuItem::Kind::Header;
-        none.text = L"（无可选值）";
-        items.push_back(std::move(none));
-    } else {
-        addValues(items, 0);
-    }
-    if (truncated) {
-        wui::PopupMenuItem note;
-        note.kind = wui::PopupMenuItem::Kind::Header;
-        note.text = L"仅显示前 1000 个不同值";
-        items.push_back(std::move(note));
-    }
-    ShowMenuAt(local, std::move(items));
+            RefreshGrid(true);
+        },
+        [this] {
+            if (!ownedLayer_) return;
+            if (wui::Widget* r = Root();
+                r != nullptr && r->Overlay() == ownedLayer_.get())
+                r->SetOverlay(nullptr);
+            retiredLayer_ = std::move(ownedLayer_);
+        });
+    SetOverlay(ownedLayer_.get());
+    Invalidate(wui::AffectsRender);
 }
 
 void DocumentView::ShowHeaderMenu(const wui::Point& local, bool column, int index) {
@@ -1141,6 +1460,12 @@ void DocumentView::CommitInk() {
 }
 
 bool DocumentView::OnPointerWheel(float deltaLines) {
+    if (auto* picker = dynamic_cast<FilterPickerLayer*>(Overlay());
+        picker != nullptr && picker->Active()) {
+        picker->OnWheel(deltaLines);
+        Invalidate(wui::AffectsRender);
+        return true;
+    }
     auto book = CurrentBook();
     if (!book || !book->doc) return false;
     if (IsGridDoc() && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
