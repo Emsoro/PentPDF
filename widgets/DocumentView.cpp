@@ -1,6 +1,7 @@
 #include "DocumentView.h"
 
 #include "AnnotationStore.h"
+#include "Controls.h"
 #include "Types.h"
 
 #include <windows.h>
@@ -72,6 +73,20 @@ public:
         : anchor_(anchor), available_(available), values_(std::move(values)),
           filterActive_(filterActive), activeValue_(std::move(activeValue)),
           choose_(std::move(choose)), onClosed_(std::move(onClosed)) {
+        auto box = wui::CreateWidget("wui/TextBox");
+        if (auto textBox = std::dynamic_pointer_cast<wui::TextBox>(box)) {
+            // The real control owns the caret, selection, clipboard and IME
+            // composition. Its own background and border are transparent so the
+            // rounded field drawn by this layer remains the visual frame.
+            textBox->SetSlotValue(textBox->SlotOf("Background"),
+                                  wui::Value::MakeColor(wui::Color{0, 0, 0, 0}));
+            textBox->SetSlotValue(textBox->SlotOf("BorderThickness"),
+                                  wui::Value::MakeThickness(wui::Thickness{0, 0, 0, 0}));
+            textBox->SetSlotValue(textBox->SlotOf("PlaceholderText"),
+                                  wui::Value::Text(L"搜索筛选值…"));
+            textBox->SetFocused(true);
+            searchBox_ = std::move(textBox);
+        }
         RebuildRows();
         ComputeLayout();
     }
@@ -80,6 +95,7 @@ public:
     bool Active() const override { return active_; }
     bool LightDismiss() const override { return true; }
     std::wstring AutomationName() const override { return L"Filter"; }
+    wui::WidgetPtr FocusWidget() override { return searchBox_; }
 
     bool OnWheel(float deltaLines) {
         if (!NeedScroll()) return true;
@@ -102,6 +118,7 @@ public:
         const Color hover = palette.colors[static_cast<int>(Token::ControlFillHover)];
         const Color field = palette.colors[static_cast<int>(Token::ControlFill)];
 
+        SyncQuery();
         ctx.FillRoundRect(bounds_.Inflate(2.0f), 7.0f, Color{0, 0, 0, 0.10f});
         ctx.FillRoundRect(bounds_, 6.0f, card);
         ctx.StrokeRect(bounds_, border, 1.0f, 6.0f);
@@ -110,13 +127,17 @@ public:
                           bounds_.w - kPad * 2.0f, kSearchH};
         ctx.FillRoundRect(search, 4.0f, field);
         ctx.StrokeRect(search, border, 1.0f, 4.0f);
-        const std::wstring label = query_.empty()
-            ? std::wstring(L"搜索筛选值…")
-            : std::wstring(L"搜索: ") + query_ + L"|";
-        ctx.DrawTextSingleLine(label,
-            Rect{search.x + 9.0f, search.y, search.w - 58.0f, search.h},
-            query_.empty() ? textSecondary : textPrimary, 12.0f, 400,
-            TextAlign::Left, L"Segoe UI");
+        if (query_.empty()) {
+            ctx.DrawTextSingleLine(L"搜索筛选值…",
+                Rect{search.x + 10.0f, search.y, search.w - 58.0f, search.h},
+                textSecondary, 12.0f, 400, TextAlign::Left, L"Segoe UI");
+        }
+        if (searchBox_) {
+            const Rect input{search.x + 1.0f, search.y + 1.0f,
+                             std::max(0.0f, search.w - 58.0f), search.h - 2.0f};
+            searchBox_->Arrange(input);
+            searchBox_->OnPaint(ctx, palette);
+        }
         if (!query_.empty()) {
             const std::wstring count = std::to_wstring(rows_.size() - 1);
             ctx.DrawTextSingleLine(count,
@@ -156,6 +177,16 @@ public:
             Close();
             return true;
         }
+        const wui::Rect search{bounds_.x + kPad, bounds_.y + kPad,
+                               bounds_.w - kPad * 2.0f, kSearchH};
+        if (search.Contains(p)) {
+            if (searchBox_) {
+                searchBox_->SetFocused(true);
+                searchBox_->OnPointerDown(p);
+            }
+            searchDrag_ = true;
+            return true;
+        }
         if (NeedScroll() && ScrollTrack().Contains(p)) {
             const wui::Rect track = ScrollTrack();
             const wui::Rect thumb = ThumbRect();
@@ -181,9 +212,19 @@ public:
         return true;
     }
 
-    void OnPointerUp(const wui::Point&) override { barDrag_ = false; }
+    void OnPointerUp(const wui::Point& p) override {
+        barDrag_ = false;
+        if (searchDrag_) {
+            searchDrag_ = false;
+            if (searchBox_) searchBox_->OnPointerUp(p);
+        }
+    }
 
     void OnPointerMove(const wui::Point& p) override {
+        if (searchDrag_) {
+            if (searchBox_) searchBox_->OnPointerMove(p);
+            return;
+        }
         if (barDrag_) {
             const wui::Rect track = ScrollTrack();
             const wui::Rect thumb = ThumbRect();
@@ -202,24 +243,26 @@ public:
     }
 
     bool OnKeyDown(int vk, int modifiers) override {
-        if ((modifiers & (wui::ModCtrl | wui::ModAlt)) != 0) return false;
+        // While an IME is active, Windows delivers the physical key as
+        // VK_PROCESSKEY and expects the window procedure to pass it through so
+        // the IME can start/continue composing. Consuming it here would make
+        // Chinese input impossible even though the TextBox below supports IME.
+        if (vk == 0xE5) return false;
+        SyncQuery();
+        if (vk == wui::KeyEscape) {
+            if (!query_.empty()) ClearQuery();
+            else Close();
+            return true;
+        }
+        if (vk == wui::KeyReturn) {
+            ActivateRow(hovered_ >= 0 ? hovered_ : 0);
+            return true;
+        }
+        if (searchBox_ && searchBox_->OnKeyDown(vk, modifiers)) {
+            SyncQuery();
+            return true;
+        }
         switch (vk) {
-        case wui::KeyEscape:
-            if (!query_.empty()) {
-                query_.clear();
-                RebuildRows();
-                ComputeLayout();
-            } else {
-                Close();
-            }
-            return true;
-        case 0x08: // Backspace
-            if (!query_.empty()) {
-                query_.pop_back();
-                RebuildRows();
-                ComputeLayout();
-            }
-            return true;
         case wui::KeyUp:
             MoveHover(-1);
             return true;
@@ -242,19 +285,30 @@ public:
             scrollRow_ = MaxScroll();
             hovered_ = std::max(0, static_cast<int>(rows_.size()) - 1);
             return true;
-        case wui::KeyReturn:
-            ActivateRow(hovered_ >= 0 ? hovered_ : 0);
-            return true;
         default:
             break;
         }
-        const UINT ch = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_CHAR);
-        if (ch >= 32 && ch < 0x110000) {
-            query_.push_back(static_cast<wchar_t>(std::towlower(static_cast<wint_t>(ch))));
+        return (modifiers & (wui::ModCtrl | wui::ModAlt)) == 0;
+    }
+
+    void SyncQuery() {
+        if (!searchBox_) return;
+        const std::wstring text = searchBox_->Get<std::wstring>(searchBox_->SlotOf("Text"));
+        if (text != query_) {
+            query_ = text;
             RebuildRows();
             ComputeLayout();
         }
-        return true;
+    }
+
+    void ClearQuery() {
+        query_.clear();
+        if (searchBox_) {
+            searchBox_->SetSlotValue(searchBox_->SlotOf("Text"), wui::Value::Text(L""));
+            searchBox_->SetCaretToEnd();
+        }
+        RebuildRows();
+        ComputeLayout();
     }
 
 private:
@@ -388,9 +442,11 @@ private:
     std::function<void()> onClosed_;
     wui::Rect bounds_{};
     wui::Rect listRect_{};
+    std::shared_ptr<wui::TextBox> searchBox_;
     bool filterActive_ = false;
     bool active_ = true;
     bool barDrag_ = false;
+    bool searchDrag_ = false;
     float barGrab_ = 0.0f;
     int scrollRow_ = 0;
     int visibleRows_ = 1;
