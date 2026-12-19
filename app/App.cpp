@@ -885,24 +885,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             auto* fd = dynamic_cast<pent::XlsxDocument*>(fbook->doc.get());
                             const auto fp = fbook->doc->RenderPage(1, 1.0f, 1.0f);
                             const std::wstring ftext = fbook->doc->TextForRange(1, 0, 512);
-                            bool anyFill = false, scaleFill = false;
+                            bool anyFill = false, scaleRed = false, scaleGreen = false;
+                            bool containsFill = false;
                             if (fp) {
                                 for (const auto& s : fp->spans) {
                                     if (s.background) anyFill = true;
                                     // A blended 3-colour scale: red/green endpoints or
                                     // an intermediate value between them.
                                     const uint32_t bg = s.background;
-                                    if (bg && (bg & 0xFF000000u) &&
-                                        ((bg & 0xFF0000u) || (bg & 0xFF00u)) &&
-                                        bg != 0xFFFFC7CE && bg != 0xFFC6EFCE)
-                                        scaleFill = true;
+                                    if (bg == 0xFFF8696Bu) scaleRed = true;
+                                    if (bg == 0xFF63BE7Bu) scaleGreen = true;
+                                    if (bg == 0xFFDDEBF7u) containsFill = true;
                                 }
                             }
                             g_fixtureNote += L", xlsxFreeze=" + std::to_wstring(fd && fd->HasFreeze()) +
                                 L", xlsxFilter=" + std::to_wstring(fd && fd->HasFilter()) +
                                 L", xlsxConditional=" + std::to_wstring(
                                     (fd && fd->HasConditional()) && anyFill) +
-                                L", xlsxColorScale=" + std::to_wstring(scaleFill) +
+                                L", xlsxColorScale=" + std::to_wstring(scaleRed && scaleGreen) +
+                                L", xlsxContains=" + std::to_wstring(containsFill) +
                                 L", xlsxError=" + std::to_wstring(
                                     ftext.find(L"#DIV/0!") != std::wstring::npos);
                         }

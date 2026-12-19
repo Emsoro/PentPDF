@@ -25,6 +25,37 @@ double RuleNumber(const std::string& s) {
     try { return std::stod(s); } catch (...) { return 0; }
 }
 
+std::wstring Utf8ToWide(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+// Resolves one colorScale/dataBar threshold. The common min / max / num types
+// map directly; percent and percentile are derived from the rule's numeric
+// cells so the common Excel presets render sensibly.
+double CfvoValue(const xlsx::CondRule& rule, size_t index,
+                 const std::vector<double>& sortedValues) {
+    const std::string type = index < rule.cfvoTypes.size() ? rule.cfvoTypes[index] : std::string();
+    const double raw = index < rule.cfvoValues.size() ? rule.cfvoValues[index] : 0.0;
+    if (sortedValues.empty()) return raw;
+    const double lo = sortedValues.front();
+    const double hi = sortedValues.back();
+    if (type == "min") return lo;
+    if (type == "max") return hi;
+    if (type == "percent")
+        return lo + (hi - lo) * std::clamp(raw / 100.0, 0.0, 1.0);
+    if (type == "percentile") {
+        const double t = std::clamp(raw / 100.0, 0.0, 1.0);
+        const size_t at = std::min(sortedValues.size() - 1,
+            static_cast<size_t>(t * static_cast<double>(sortedValues.size() - 1)));
+        return sortedValues[at];
+    }
+    return raw;
+}
+
 } // namespace
 
 bool XlsxDocument::Open(const std::wstring& path, std::wstring& error) {
@@ -63,6 +94,7 @@ bool XlsxDocument::Open(const std::wstring& path, std::wstring& error) {
 
 void XlsxDocument::Close() {
     pageCache_.clear();
+    condNumbers_.clear();
     pageStamp_ = 0;
     sheetRevision_ = 0;
     cachedSheet_ = -1;
@@ -183,6 +215,7 @@ void XlsxDocument::SyncSheetState() const {
     if (cachedSheet_ == active_ && revision == sheetRevision_) return;
     RebuildVisibleRows();
     pageCache_.clear();
+    condNumbers_.clear();
     pageStamp_ = 0;
     sheetRevision_ = revision;
     cachedSheet_ = active_;
@@ -280,9 +313,33 @@ float XlsxDocument::Measure(const std::wstring& text, float size, int weight,
     return static_cast<float>(text.size()) * size * 0.55f;
 }
 
+const std::vector<double>& XlsxDocument::RuleNumbers(const XlsxSheet& sheet,
+                                                     const xlsx::CondRule& rule) const {
+    auto found = condNumbers_.find(&rule);
+    if (found != condNumbers_.end()) return found->second;
+    std::vector<double> values;
+    constexpr size_t kMaxValues = 50000;
+    constexpr size_t kMaxVisited = 200000;
+    size_t visited = 0;
+    for (const auto& range : rule.ranges) {
+        for (int64_t key = range.first;
+             key <= range.second && visited < kMaxVisited && values.size() < kMaxValues;
+             ++key, ++visited) {
+            const int rr = static_cast<int>(key / 16384);
+            const int cc = static_cast<int>(key % 16384);
+            const XlsxCell* c = sheet.FindCell(rr, cc);
+            if (c && c->type == xlsx::CellType::Number) values.push_back(c->number);
+        }
+        if (visited >= kMaxVisited || values.size() >= kMaxValues) break;
+    }
+    std::sort(values.begin(), values.end());
+    auto inserted = condNumbers_.emplace(&rule, std::move(values));
+    return inserted.first->second;
+}
+
 void XlsxDocument::ApplyConditional(const XlsxSheet& sheet, XlsxCellStyle& style,
                                     const XlsxCell* cell, int row, int col) const {
-    const int key = row * 16384 + col;
+    const int64_t key = static_cast<int64_t>(row) * 16384 + col;
     for (const auto& rule : sheet.CondRules()) {
         bool inRange = false;
         for (const auto& r : rule.ranges)
@@ -290,27 +347,39 @@ void XlsxDocument::ApplyConditional(const XlsxSheet& sheet, XlsxCellStyle& style
         if (!inRange) continue;
 
         bool match = false;
-        const std::wstring text = cell ? styles_.Format(*cell, pkg_.Date1904()) : std::wstring();
+        const auto cellText = [&]() {
+            return cell ? styles_.Format(*cell, pkg_.Date1904()) : std::wstring();
+        };
         if (rule.type == "containsText") {
-            const std::wstring needle(rule.text.begin(), rule.text.end());
-            match = !needle.empty() && Fold(text).find(Fold(needle)) != std::wstring::npos;
-        } else if (rule.type == "cellIs" && cell && cell->type == xlsx::CellType::Number) {
-            const double a = cell->number;
-            const double b = RuleNumber(rule.formula);
-            if (rule.op == "greaterThan") match = a > b;
-            else if (rule.op == "lessThan") match = a < b;
-            else if (rule.op == "equal") match = std::fabs(a - b) < 1e-9;
-            else if (rule.op == "notEqual") match = std::fabs(a - b) >= 1e-9;
-            else if (rule.op == "greaterThanOrEqual") match = a >= b;
-            else if (rule.op == "lessThanOrEqual") match = a <= b;
-            else if (rule.op == "between") {
-                const size_t space = rule.formula.find(' ');
-                if (space != std::string::npos)
-                    match = a >= RuleNumber(rule.formula.substr(0, space)) &&
-                            a <= RuleNumber(rule.formula.substr(space + 1));
+            const std::wstring needle = Utf8ToWide(rule.text);
+            match = !needle.empty() &&
+                    Fold(cellText()).find(Fold(needle)) != std::wstring::npos;
+        } else if (rule.type == "cellIs" && cell) {
+            if (cell->type == xlsx::CellType::Number) {
+                const double a = cell->number;
+                const double b = RuleNumber(rule.formula);
+                if (rule.op == "greaterThan") match = a > b;
+                else if (rule.op == "lessThan") match = a < b;
+                else if (rule.op == "equal") match = std::fabs(a - b) < 1e-9;
+                else if (rule.op == "notEqual") match = std::fabs(a - b) >= 1e-9;
+                else if (rule.op == "greaterThanOrEqual") match = a >= b;
+                else if (rule.op == "lessThanOrEqual") match = a <= b;
+                else if (rule.op == "between") {
+                    const size_t space = rule.formula.find(' ');
+                    if (space != std::string::npos)
+                        match = a >= RuleNumber(rule.formula.substr(0, space)) &&
+                                a <= RuleNumber(rule.formula.substr(space + 1));
+                }
+            } else if (rule.op == "equal" || rule.op == "notEqual") {
+                std::string expected = rule.formula;
+                if (expected.size() >= 2 && expected.front() == '"' && expected.back() == '"')
+                    expected = expected.substr(1, expected.size() - 2);
+                const bool same = cellText() == Utf8ToWide(expected);
+                match = rule.op == "equal" ? same : !same;
             }
         } else if (rule.type == "expression" && cell && cell->type == xlsx::CellType::Number) {
-            // A tiny safe subset: "A1>5" style comparisons on the current cell.
+            // A tiny safe subset: comparisons against a constant on the current
+            // cell. Full formula evaluation is intentionally out of scope.
             const std::string& f = rule.formula;
             const size_t op = f.find_first_of("<>=");
             if (op != std::string::npos) {
@@ -320,13 +389,19 @@ void XlsxDocument::ApplyConditional(const XlsxSheet& sheet, XlsxCellStyle& style
                 else match = std::fabs(cell->number - b) < 1e-9;
             }
         } else if (rule.type == "dataBar" && cell && cell->type == xlsx::CellType::Number) {
-            const double hi = rule.cfvoValues.size() > 1 ? rule.cfvoValues.back()
-                                                          : RuleNumber(rule.formula);
-            if (hi > 0 && cell->number > 0) {
-                const float ratio = std::clamp(static_cast<float>(cell->number / hi), 0.0f, 1.0f);
-                const uint32_t c = rule.colors.empty() ? 0xFF638EC6u : rule.colors.back();
-                // Blend towards the bar colour: a translucent approximation of
-                // an Excel data bar, drawn as the cell's background.
+            const auto& values = RuleNumbers(sheet, rule);
+            double lo = CfvoValue(rule, 0, values);
+            double hi = CfvoValue(rule, 1, values);
+            if (rule.cfvoValues.size() < 2) {
+                lo = values.empty() ? 0.0 : values.front();
+                hi = values.empty() ? RuleNumber(rule.formula) : values.back();
+            }
+            if (hi > lo) {
+                const float ratio = std::clamp(
+                    static_cast<float>((cell->number - lo) / (hi - lo)), 0.0f, 1.0f);
+                const uint32_t c = rule.colors.empty() ? 0xFF638EC6u : rule.colors.front();
+                // Blend towards the bar colour: a readable approximation of an
+                // Excel data bar, drawn as the cell's background.
                 const uint32_t bg = 0xFFF2F2F2u;
                 auto chan = [&](int shift) {
                     const int a = static_cast<int>((c >> shift) & 0xFF);
@@ -337,47 +412,57 @@ void XlsxDocument::ApplyConditional(const XlsxSheet& sheet, XlsxCellStyle& style
                 match = true;
             }
         } else if (rule.type == "colorScale" && cell && cell->type == xlsx::CellType::Number &&
-                   rule.colors.size() >= 2 && rule.cfvoValues.size() >= 2) {
-            double lo = rule.cfvoValues.front();
-            double hi = rule.cfvoValues.back();
-            if (hi <= lo) {
-                // cfvo type="min"/"max" carries no val: derive the endpoints
-                // from the numeric cells in the rule's own ranges.
-                bool have = false;
-                size_t visited = 0;
-                for (const auto& r : rule.ranges) {
-                    for (int k = r.first; k <= r.second && visited < 20000; ++k, ++visited) {
-                        const int rr = k / 16384, cc = k % 16384;
-                        const XlsxCell* c = sheet.FindCell(rr, cc);
-                        if (!c || c->type != xlsx::CellType::Number) continue;
-                        if (!have) { lo = hi = c->number; have = true; }
-                        else { lo = std::min(lo, c->number); hi = std::max(hi, c->number); }
-                    }
+                   rule.colors.size() >= 2) {
+            const auto& values = RuleNumbers(sheet, rule);
+            std::vector<double> thresholds;
+            thresholds.reserve(rule.colors.size());
+            for (size_t i = 0; i < rule.colors.size(); ++i) {
+                if (i < rule.cfvoTypes.size()) {
+                    thresholds.push_back(CfvoValue(rule, i, values));
+                } else if (values.empty()) {
+                    thresholds.push_back(0.0);
+                } else {
+                    const double t = rule.colors.size() > 1
+                        ? static_cast<double>(i) / static_cast<double>(rule.colors.size() - 1)
+                        : 0.0;
+                    thresholds.push_back(values.front() +
+                        (values.back() - values.front()) * t);
                 }
             }
-            if (hi > lo) {
-                const double t = std::clamp((cell->number - lo) / (hi - lo), 0.0, 1.0);
-                const size_t segments = rule.colors.size() - 1;
-                const size_t seg = std::min(segments - 1,
-                    static_cast<size_t>(std::floor(t * static_cast<double>(segments))));
-                const double local = t * static_cast<double>(segments) - static_cast<double>(seg);
-                const uint32_t a = rule.colors[seg];
-                const uint32_t b = rule.colors[seg + 1];
-                auto mix = [&](int shift) {
-                    const int ca = static_cast<int>((a >> shift) & 0xFF);
-                    const int cb = static_cast<int>((b >> shift) & 0xFF);
-                    return static_cast<uint32_t>(ca + static_cast<int>((cb - ca) * local));
-                };
-                style.fill = 0xFF000000u | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+            for (size_t i = 1; i < thresholds.size(); ++i)
+                thresholds[i] = std::max(thresholds[i], thresholds[i - 1]);
+            const double v = cell->number;
+            if (v <= thresholds.front()) {
+                style.fill = rule.colors.front();
                 match = true;
+            } else if (v >= thresholds.back()) {
+                style.fill = rule.colors.back();
+                match = true;
+            } else {
+                for (size_t seg = 0; seg + 1 < thresholds.size(); ++seg) {
+                    if (v > thresholds[seg + 1]) continue;
+                    const double lo = thresholds[seg];
+                    const double hi = thresholds[seg + 1];
+                    const double t = hi > lo ? std::clamp((v - lo) / (hi - lo), 0.0, 1.0) : 0.0;
+                    const uint32_t a = rule.colors[seg];
+                    const uint32_t b = rule.colors[seg + 1];
+                    auto mix = [&](int shift) {
+                        const int ca = static_cast<int>((a >> shift) & 0xFF);
+                        const int cb = static_cast<int>((b >> shift) & 0xFF);
+                        return static_cast<uint32_t>(ca + static_cast<int>((cb - ca) * t));
+                    };
+                    style.fill = 0xFF000000u | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+                    match = true;
+                    break;
+                }
             }
         }
         if (match && rule.dxfId >= 0 && rule.dxfId < static_cast<int>(sheet.Dxfs().size())) {
             const auto& dxf = sheet.Dxfs()[static_cast<size_t>(rule.dxfId)];
-            if (dxf.fill) style.fill = dxf.fill;
-            style.color = dxf.color;
-            style.bold = dxf.bold;
-            style.italic = dxf.italic;
+            if (dxf.fillSet) style.fill = dxf.fill;
+            if (dxf.colorSet) style.color = dxf.color;
+            if (dxf.boldSet) style.bold = dxf.bold;
+            if (dxf.italicSet) style.italic = dxf.italic;
         }
         if (match && rule.stopIfTrue) break;
     }

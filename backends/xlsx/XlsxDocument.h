@@ -75,6 +75,8 @@ private:
     void SyncSheetState() const;
     void ApplyConditional(const xlsx::XlsxSheet& sheet, xlsx::XlsxCellStyle& style,
                           const xlsx::XlsxCell* cell, int row, int col) const;
+    const std::vector<double>& RuleNumbers(const xlsx::XlsxSheet& sheet,
+                                           const xlsx::CondRule& rule) const;
     float Measure(const std::wstring& text, float size, int weight,
                   const std::wstring& family, bool italic) const;
 
@@ -103,6 +105,7 @@ private:
     int frozenRows_ = 0;
     int frozenCols_ = 0;
     float gridX_ = 0.0f; // horizontal scroll position, in page points
+    mutable std::unordered_map<const xlsx::CondRule*, std::vector<double>> condNumbers_;
 };
 
 } // namespace pent

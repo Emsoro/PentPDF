@@ -69,14 +69,14 @@ std::vector<std::string> SplitSpace(const std::string& s) {
     return out;
 }
 
-void ExpandRange(const std::string& ref, std::vector<std::pair<int, int>>& out) {
+void ExpandRange(const std::string& ref, std::vector<std::pair<int64_t, int64_t>>& out) {
     const size_t colon = ref.find(':');
     int c1 = 0, r1 = 0, c2 = 0, r2 = 0;
     if (!ParseRef(ref.substr(0, colon == std::string::npos ? ref.size() : colon), c1, r1)) return;
     if (colon == std::string::npos) { c2 = c1; r2 = r1; }
     else if (!ParseRef(ref.substr(colon + 1), c2, r2)) return;
-    const int a = (r1 - 1) * 16384 + c1;
-    const int b = (r2 - 1) * 16384 + c2;
+    const int64_t a = static_cast<int64_t>(r1 - 1) * 16384 + c1;
+    const int64_t b = static_cast<int64_t>(r2 - 1) * 16384 + c2;
     out.push_back({std::min(a, b), std::max(a, b)});
 }
 
@@ -238,25 +238,35 @@ void XlsxSheet::LoadDxfs(XlsxPackage& pkg, const std::string& part) {
         s.family = L"Calibri";
         s.color = 0xFF000000;
         if (pugi::xml_node font = Child(d, "font")) {
-            if (Child(font, "b")) s.bold = true;
-            if (Child(font, "i")) s.italic = true;
+            if (pugi::xml_node bold = Child(font, "b")) {
+                s.boldSet = true;
+                s.bold = OnOff(bold, true);
+            }
+            if (pugi::xml_node italic = Child(font, "i")) {
+                s.italicSet = true;
+                s.italic = OnOff(italic, true);
+            }
             if (pugi::xml_node c = Child(font, "color")) {
                 const std::string rgb = Attr(c, "rgb");
                 if (!rgb.empty()) {
                     try {
                         const uint32_t v = static_cast<uint32_t>(std::stoul(rgb, nullptr, 16));
                         s.color = rgb.size() == 8 ? v : (0xFF000000u | v);
+                        s.colorSet = true;
                     } catch (...) {}
                 }
             }
         }
         if (pugi::xml_node pf = Child(Child(d, "fill"), "patternFill")) {
-            if (pugi::xml_node fg = Child(pf, "fgColor")) {
-                const std::string rgb = Attr(fg, "rgb");
+            pugi::xml_node color = Child(pf, "fgColor");
+            if (!color) color = Child(pf, "bgColor");
+            if (color) {
+                const std::string rgb = Attr(color, "rgb");
                 if (!rgb.empty()) {
                     try {
                         const uint32_t v = static_cast<uint32_t>(std::stoul(rgb, nullptr, 16));
                         s.fill = rgb.size() == 8 ? v : (0xFF000000u | v);
+                        s.fillSet = true;
                     } catch (...) {}
                 }
             }
@@ -298,7 +308,6 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
 
     FastXml x(xml);
     bool inCols = false;
-    bool inColorScale = false;
     bool inRuleFormula = false;
     bool inRow = false;
     int nextRow = 0;
@@ -324,8 +333,6 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
                 inCols = false;
             } else if (name == "formula") {
                 inRuleFormula = false;
-            } else if (name == "colorScale") {
-                inColorScale = false;
             } else if (name == "cfRule") {
                 activeRule = static_cast<size_t>(-1);
                 rulePtr = nullptr;
@@ -438,16 +445,15 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
                 rulePtr = nullptr;
             }
         } else if (name == "formula" && activeRule != static_cast<size_t>(-1)) {
+            if (!rulePtr->formula.empty()) rulePtr->formula.push_back(' ');
             inRuleFormula = true;
-        } else if (name == "colorScale" && activeRule != static_cast<size_t>(-1)) {
-            inColorScale = true;
         } else if (name == "cfvo" && rulePtr) {
             rulePtr->cfvoTypes.push_back(x.attr("type"));
             double v = 0;
             const std::string val = x.attr("val");
             if (!val.empty()) { try { v = std::stod(val); } catch (...) {} }
             rulePtr->cfvoValues.push_back(v);
-        } else if (name == "color" && rulePtr && inColorScale) {
+        } else if (name == "color" && rulePtr) {
             const std::string rgb = x.attr("rgb");
             uint32_t c = 0;
             if (!rgb.empty()) {
@@ -462,6 +468,12 @@ void XlsxSheet::ParseIndex(std::string_view xml, IndexState& out) const {
         if (a.row != b.row) return a.row < b.row;
         return a.begin < b.begin;
     });
+    // OOXML evaluates rules in ascending priority order. Stable sorting keeps
+    // document order for rules that omit or share a priority.
+    std::stable_sort(condRules_.begin(), condRules_.end(),
+                     [](const CondRule& a, const CondRule& b) {
+                         return a.priority < b.priority;
+                     });
 }
 
 // Background indexer for large worksheets: inflate the part to a temporary

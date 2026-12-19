@@ -18,8 +18,10 @@ from openpyxl.formatting.rule import (
     CellIsRule,
     ColorScaleRule,
     DataBarRule,
+    Rule,
     FormulaRule,
 )
+from openpyxl.styles.differential import DifferentialStyle
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -100,16 +102,19 @@ def make_features():
     wb = Workbook()
     ws = wb.active
     ws.title = "功能"
-    headers = ["值", "文本", "结果"]
+    headers = ["值", "文本", "结果", "备注"]
     for c, h in enumerate(headers, 1):
         ws.cell(row=1, column=c, value=h)
     for r in range(2, 12):
         ws.cell(row=r, column=1, value=r)
         ws.cell(row=r, column=2, value="row%d" % r)
+        ws.cell(row=r, column=4, value="重要-%d" % r)
     ws["C2"] = "=A2*2"
+    for r in (3, 5, 6, 7, 8, 9, 10, 11):
+        ws.cell(row=r, column=3, value=r)
 
     ws.freeze_panes = "B2"
-    ws.auto_filter.ref = "A1:C11"
+    ws.auto_filter.ref = "A1:D11"
     ws.row_dimensions[5].hidden = True
     ws.column_dimensions["B"].hidden = False
 
@@ -133,6 +138,14 @@ def make_features():
                                  mid_type="percentile", mid_value=50,
                                  mid_color="FFFFEB84",
                                  end_type="max", end_color="FF63BE7B")
+    )
+    # A containsText rule with Chinese text also checks UTF-8 rule matching and
+    # that a dxf containing only a fill keeps the base font/colour intact.
+    ws.conditional_formatting.add(
+        "D2:D11",
+        Rule(type="containsText", operator="containsText", text="重要",
+             formula=['NOT(ISERROR(SEARCH("重要",D2)))'],
+             dxf=DifferentialStyle(fill=PatternFill("solid", fgColor="FFDDEBF7")))
     )
 
     dv = DataValidation(type="list", formula1='"a,b,c"', allow_blank=True)

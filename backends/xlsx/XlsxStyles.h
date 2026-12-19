@@ -29,6 +29,12 @@ struct XlsxCellStyle {
     bool wrap = false;
     bool border[4] = {false, false, false, false}; // L T R B
     uint32_t borderColor[4] = {0, 0, 0, 0};
+    // Differential-format (dxf) styles only overlay the properties explicitly
+    // present in the rule; the base cell style keeps everything else.
+    bool colorSet = false;
+    bool fillSet = false;
+    bool boldSet = false;
+    bool italicSet = false;
 };
 
 class XlsxStyles {

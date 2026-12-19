@@ -53,7 +53,7 @@ struct CondRule {
     int dxfId = -1;
     int priority = 0;
     bool stopIfTrue = false;
-    std::vector<std::pair<int, int>> ranges; // (first cell, last cell) as row*16384+col
+    std::vector<std::pair<int64_t, int64_t>> ranges; // (first, last) as row*16384+col
     // colorScale: cfvo types/values and the matching gradient colours.
     std::vector<std::string> cfvoTypes;
     std::vector<double> cfvoValues;
