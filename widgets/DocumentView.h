@@ -70,6 +70,11 @@ private:
     void UpdatePageFromScroll();
     int PageStep() const;
     wui::Rect ScrollbarTrack() const;
+    // Single / two-page modes keep the whole sheet fitted, so there is no
+    // content overflow to scroll. They still show the right scrollbar as a
+    // document-wide page progress control that can be dragged to any page.
+    bool ShowPageProgress() const;
+    void SetPageFromProgress(float t);
     float ScrollbarThumbHeight() const;
     float ScrollbarThumbTop() const;
     void UpdateSelection(const PageBox& box, int anchor, int caret);

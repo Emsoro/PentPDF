@@ -6,6 +6,7 @@
 #include "Document.h"
 #include "FileDialog.h"
 #include "Mvvm.h"
+#include "PrintJob.h"
 #include "SettingsStore.h"
 #include "UpdateCheck.h"
 
@@ -83,6 +84,14 @@ public:
     void DownloadUpdate();
     void OpenWebsite();
     bool PollAboutUpdate();
+    // Print dialog: OpenPrint enumerates printers and prepares a private DOCX
+    // layout when needed; StartPrint runs the job on a worker thread and
+    // PollPrint publishes its progress/result on the UI thread.
+    void OpenPrint();
+    void ClosePrint();
+    void StartPrint();
+    void CancelPrint();
+    bool PollPrint();
     // Applies an update-check result to the About card (PollAboutUpdate and
     // the headless selftest share this path).
     void ApplyAboutResult(bool ok, bool newer, const std::wstring& version,
@@ -140,9 +149,32 @@ public:
     wui::ObservableProperty<int> ClosePromptResult{"ClosePromptResult", -1};
 
     wui::ObservableProperty<bool> AboutOpen{"AboutOpen", false};
-    wui::ObservableProperty<std::wstring> AboutVersionText{"AboutVersionText", L"版本 1.5.0"};
+    wui::ObservableProperty<std::wstring> AboutVersionText{"AboutVersionText", L"版本 1.6.0"};
     wui::ObservableProperty<std::wstring> AboutStatusText{"AboutStatusText", L"正在检查更新…"};
     wui::ObservableProperty<bool> AboutUpdateVisible{"AboutUpdateVisible", false};
+
+    // ---- print dialog ------------------------------------------------------
+    wui::ObservableProperty<bool> CanPrint{"CanPrint", false};
+    wui::ObservableProperty<bool> PrintOpen{"PrintOpen", false};
+    wui::ObservableProperty<std::wstring> PrintPrinterItems{"PrintPrinterItems"};
+    wui::ObservableProperty<int> PrintPrinterIndex{"PrintPrinterIndex", -1};
+    wui::ObservableProperty<std::wstring> PrintRangeCurrentLabel{"PrintRangeCurrentLabel", L"当前页"};
+    wui::ObservableProperty<bool> PrintRangeAll{"PrintRangeAll", true};
+    wui::ObservableProperty<bool> PrintRangeCurrent{"PrintRangeCurrent", false};
+    wui::ObservableProperty<bool> PrintRangeCustom{"PrintRangeCustom", false};
+    wui::ObservableProperty<std::wstring> PrintRangeText{"PrintRangeText"};
+    wui::ObservableProperty<std::wstring> PrintRangeHint{"PrintRangeHint"};
+    wui::ObservableProperty<bool> PrintRangeValid{"PrintRangeValid", true};
+    wui::ObservableProperty<std::wstring> PrintRangeError{"PrintRangeError"};
+    wui::ObservableProperty<bool> PrintDuplexSupported{"PrintDuplexSupported", true};
+    wui::ObservableProperty<bool> PrintDuplexSingle{"PrintDuplexSingle", true};
+    wui::ObservableProperty<bool> PrintDuplexLong{"PrintDuplexLong", false};
+    wui::ObservableProperty<bool> PrintDuplexShort{"PrintDuplexShort", false};
+    wui::ObservableProperty<std::wstring> PrintDuplexHint{"PrintDuplexHint"};
+    wui::ObservableProperty<bool> PrintBusy{"PrintBusy", false};
+    wui::ObservableProperty<double> PrintProgress{"PrintProgress", 0.0};
+    wui::ObservableProperty<std::wstring> PrintStatusText{"PrintStatusText"};
+    wui::ObservableProperty<bool> PrintCanStart{"PrintCanStart", false};
 
     wui::ObservableProperty<std::wstring> ActivePath{"ActivePath"};
     wui::ObservableProperty<std::wstring> DocumentTitle{"DocumentTitle"};
@@ -239,6 +271,9 @@ public:
     wui::ObservableProperty<wui::RefPtr> AboutCloseCommand{"AboutCloseCommand"};
     wui::ObservableProperty<wui::RefPtr> AboutDownloadCommand{"AboutDownloadCommand"};
     wui::ObservableProperty<wui::RefPtr> AboutWebsiteCommand{"AboutWebsiteCommand"};
+    wui::ObservableProperty<wui::RefPtr> PrintCommand{"PrintCommand"};
+    wui::ObservableProperty<wui::RefPtr> PrintStartCommand{"PrintStartCommand"};
+    wui::ObservableProperty<wui::RefPtr> PrintCancelCommand{"PrintCancelCommand"};
     wui::ObservableProperty<wui::RefPtr> MinimizeCommand{"MinimizeCommand"};
     wui::ObservableProperty<wui::RefPtr> MaximizeCommand{"MaximizeCommand"};
     wui::ObservableProperty<wui::RefPtr> CloseWindowCommand{"CloseWindowCommand"};
@@ -306,6 +341,9 @@ private:
     void UpdateActiveTabModel();
     void SaveReadingPosition();
     void SaveOpenDocuments();
+    void UpdatePrinterState();
+    void UpdatePrintRange();
+    void UpdatePrintButtons();
 
     wui::IFileDialogService* dialogs_ = nullptr;
     SettingsStore settings_;
@@ -339,6 +377,17 @@ private:
     };
     std::shared_ptr<AboutProbe> aboutProbe_;
     std::wstring aboutDownloadUrl_;
+
+    // Print dialog state. `printDoc_` is the open PDF or a private DOCX
+    // instance laid out at paper size; the worker owns a shared reference while
+    // a job runs. All properties are touched on the UI thread only.
+    std::shared_ptr<IDocument> printDoc_;
+    std::vector<printing::PrinterInfo> printers_;
+    std::vector<int> printPages_;
+    int printPageCount_ = 0;
+    bool printSync_ = false; // programmatic radio/property updates in progress
+    std::wstring printPrinterName_;
+    std::shared_ptr<PrintJobState> printState_;
 
     // Active pen styles. Kept as plain values so no extra ValueCodec is needed;
     // ApplyBookStyles() pushes them into every newly activated Book.

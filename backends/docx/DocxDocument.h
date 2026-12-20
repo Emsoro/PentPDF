@@ -40,6 +40,10 @@ public:
     std::wstring Format() const override { return L"docx"; }
     bool Reflowable() const override { return true; }
     void SetViewport(float w, float h, float) override;
+    // Re-lays out this instance at its own Word paper size (96 DPI), independent
+    // of the reading pane. Used by a private print instance so printing neither
+    // depends on window size nor disturbs the reader's pagination.
+    void LayoutForPrint();
     TextAnchor AnchorAtPage(int page) const override;
     int PageAtAnchor(const TextAnchor& anchor) const override;
     int PageCount() const override { return static_cast<int>(pages_.size()); }

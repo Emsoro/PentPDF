@@ -594,10 +594,39 @@ wui::Rect DocumentView::ScrollbarTrack() const {
                      std::max(0.0f, bounds_.h - kScrollbarInset * 2.0f)};
 }
 
+bool DocumentView::ShowPageProgress() const {
+    if (Mode() == 2) return false;
+    auto book = CurrentBook();
+    if (!book || !book->doc) return false;
+    return book->doc->PageCount() > PageStep();
+}
+
+void DocumentView::SetPageFromProgress(float t) {
+    if (Mode() == 2) return;
+    auto book = CurrentBook();
+    if (!book || !book->doc) return;
+    const int count = book->doc->PageCount();
+    if (count < 1) return;
+    const int visible = std::min(PageStep(), count);
+    const int maxStart = std::max(1, count - visible + 1);
+    const int page = 1 + static_cast<int>(std::lround(
+        std::clamp(t, 0.0f, 1.0f) * static_cast<float>(maxStart - 1)));
+    if (page != page_) SetPage(page);
+}
+
 float DocumentView::ScrollbarThumbHeight() const {
     const wui::Rect track = ScrollbarTrack();
+    if (track.h <= 0) return 0;
+    if (ShowPageProgress()) {
+        auto book = CurrentBook();
+        const int count = book && book->doc ? book->doc->PageCount() : 0;
+        if (count < 1) return 0;
+        const int visible = std::min(PageStep(), count);
+        return std::max(24.0f, track.h * (static_cast<float>(visible) /
+                                           static_cast<float>(count)));
+    }
     const float maxScroll = MaxScroll();
-    if (track.h <= 0 || maxScroll <= 0) return 0;
+    if (maxScroll <= 0) return 0;
     return std::max(24.0f, track.h * (bounds_.h / (bounds_.h + maxScroll)));
 }
 
@@ -605,7 +634,20 @@ float DocumentView::ScrollbarThumbTop() const {
     const wui::Rect track = ScrollbarTrack();
     const float thumbH = ScrollbarThumbHeight();
     const float travel = std::max(0.0f, track.h - thumbH);
-    const float t = MaxScroll() > 0 ? std::clamp(scroll_ / MaxScroll(), 0.0f, 1.0f) : 0.0f;
+    float t = 0.0f;
+    if (ShowPageProgress()) {
+        auto book = CurrentBook();
+        const int count = book && book->doc ? book->doc->PageCount() : 0;
+        const int visible = std::min(PageStep(), std::max(1, count));
+        const int maxStart = std::max(1, count - visible + 1);
+        t = maxStart > 1
+            ? static_cast<float>(std::clamp(page_, 1, count) - 1) /
+                  static_cast<float>(maxStart - 1)
+            : 0.0f;
+    } else if (MaxScroll() > 0) {
+        t = std::clamp(scroll_ / MaxScroll(), 0.0f, 1.0f);
+    }
+    t = std::clamp(t, 0.0f, 1.0f);
     return track.y + travel * t;
 }
 
@@ -1227,7 +1269,7 @@ void DocumentView::OnPaint(wui::PaintCtx& ctx, const wui::ThemePalette& palette)
     ctx.PopClip();
 
     // Right-edge scrollbar, drawn by the view because PaintCtx has no native one.
-    if (MaxScroll() > 0) {
+    if (ShowPageProgress() || MaxScroll() > 0) {
         const wui::Rect track = ScrollbarTrack();
         const wui::Color trackColor =
             wui::ResolveColor(wui::Color{0, 0, 0, 1, wui::Token::CardBorder}, palette);
@@ -1503,7 +1545,7 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
         Invalidate(wui::AffectsRender);
         return;
     }
-    if (MaxScroll() > 0 && ScrollbarTrack().Contains(local)) {
+    if ((ShowPageProgress() || MaxScroll() > 0) && ScrollbarTrack().Contains(local)) {
         const wui::Rect track = ScrollbarTrack();
         const float thumbH = ScrollbarThumbHeight();
         const float thumbTop = ScrollbarThumbTop();
@@ -1513,10 +1555,14 @@ void DocumentView::OnPointerDown(const wui::Point& local) {
             scrollbarGrab_ = thumbH * 0.5f;
             const float travel = std::max(1.0f, track.h - thumbH);
             const float t = std::clamp((local.y - track.y - scrollbarGrab_) / travel, 0.0f, 1.0f);
-            scroll_ = t * MaxScroll();
-            PublishScroll();
-            Layout();
-            UpdatePageFromScroll();
+            if (ShowPageProgress()) {
+                SetPageFromProgress(t);
+            } else {
+                scroll_ = t * MaxScroll();
+                PublishScroll();
+                Layout();
+                UpdatePageFromScroll();
+            }
         }
         scrollbarDragging_ = true;
         Invalidate(wui::AffectsRender);
@@ -1685,10 +1731,14 @@ void DocumentView::OnPointerMove(const wui::Point& local) {
         const wui::Rect track = ScrollbarTrack();
         const float travel = std::max(1.0f, track.h - ScrollbarThumbHeight());
         const float t = std::clamp((local.y - track.y - scrollbarGrab_) / travel, 0.0f, 1.0f);
-        scroll_ = t * MaxScroll();
-        PublishScroll();
-        Layout();
-        UpdatePageFromScroll();
+        if (ShowPageProgress()) {
+            SetPageFromProgress(t);
+        } else {
+            scroll_ = t * MaxScroll();
+            PublishScroll();
+            Layout();
+            UpdatePageFromScroll();
+        }
         Invalidate(wui::AffectsRender);
         return;
     }

@@ -1283,6 +1283,18 @@ void DocxDocument::SetViewport(float w, float h, float) {
     }
 }
 
+void DocxDocument::LayoutForPrint() {
+    // Twips -> DIP: 1 twip = 1/20 pt, 1 pt = 96/72 DIP. Fitting the paper into
+    // its own size makes pageScale_ 1.0, so one page unit is one 96-DPI DIP.
+    const float paperW = std::max(1000.0f, pageW_) / 15.0f;
+    const float paperH = std::max(1000.0f, pageH_) / 15.0f;
+    FitToViewport(paperW, paperH);
+    if (!blocks_.empty()) {
+        ScaleParsedContent();
+        Repaginate();
+    }
+}
+
 TextAnchor DocxDocument::AnchorAtPage(int page) const {
     TextAnchor anchor;
     if (page < 1 || page > static_cast<int>(pages_.size())) return anchor;

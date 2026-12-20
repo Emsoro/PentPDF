@@ -2,10 +2,14 @@
 // services, then hands the window to Werfs' shared SampleHost.
 #include "AnnotationStore.h"
 #include "DocumentView.h"
+#include "D2DRender.h"
+#include "DocxDocument.h"
 #include "FileDialog.h"
+#include "PagePrintRenderer.h"
 #include "Navigation.h"
 #include "PdfDocument.h"
 #include "PentResource.h"
+#include "Printer.h"
 #include "ReaderVm.h"
 #include "SampleHost.h"
 #include "Widget.h"
@@ -222,11 +226,256 @@ std::wstring FindFixture(const wchar_t* name) {
     return {};
 }
 
+void WriteBmpFile(const std::wstring& path, const wui::Bitmap& bitmap) {
+    if (!bitmap.Valid()) return;
+    BITMAPFILEHEADER fileHeader{};
+    BITMAPINFOHEADER infoHeader{};
+    infoHeader.biSize = sizeof(infoHeader);
+    infoHeader.biWidth = bitmap.width;
+    infoHeader.biHeight = -bitmap.height;
+    infoHeader.biPlanes = 1;
+    infoHeader.biBitCount = 32;
+    infoHeader.biCompression = BI_RGB;
+    infoHeader.biSizeImage = static_cast<DWORD>(bitmap.width * bitmap.height * 4);
+    fileHeader.bfType = 0x4D42;
+    fileHeader.bfOffBits = sizeof(fileHeader) + sizeof(infoHeader);
+    fileHeader.bfSize = fileHeader.bfOffBits + infoHeader.biSizeImage;
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || !file) return;
+    std::fwrite(&fileHeader, 1, sizeof(fileHeader), file);
+    std::fwrite(&infoHeader, 1, sizeof(infoHeader), file);
+    // 0xAARRGGBB in memory is B,G,R,A on little-endian, which is BMP 32-bit BI_RGB.
+    std::fwrite(bitmap.pixels.data(), sizeof(uint32_t), bitmap.pixels.size(), file);
+    std::fclose(file);
+}
+
+std::string MakeLandscapePdf() {
+    const std::string content =
+        "BT /F1 48 Tf 72 300 Td (LANDSCAPE PRINT TEST) Tj ET\n"
+        "0 0 1 RG 8 w 20 20 752 572 re S\n"
+        "1 0 0 RG 4 w 60 60 m 732 552 l S\n";
+    const std::vector<std::string> objects = {
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] "
+        "/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "endstream",
+    };
+    std::string pdf = "%PDF-1.4\n";
+    std::vector<size_t> offsets;
+    for (size_t i = 0; i < objects.size(); ++i) {
+        offsets.push_back(pdf.size());
+        pdf += std::to_string(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
+    }
+    const size_t xref = pdf.size();
+    pdf += "xref\n0 " + std::to_string(objects.size() + 1) + "\n0000000000 65535 f \n";
+    for (size_t offset : offsets) {
+        char line[32]{};
+        sprintf_s(line, "%010zu 00000 n \n", offset);
+        pdf += line;
+    }
+    pdf += "trailer\n<< /Size " + std::to_string(objects.size() + 1) +
+           " /Root 1 0 R >>\nstartxref\n" + std::to_string(xref) + "\n%%EOF\n";
+    return pdf;
+}
+
+// --printtest: sends real jobs to "Microsoft Print to PDF" with an explicit
+// output path, then re-opens the produced PDFs and renders previews. Kept out
+// of --selftest because it depends on a specific printer being installed.
+int RunPrintTest() {
+    // SampleHost normally installs DirectWrite text metrics before any document
+    // is laid out; the standalone print test must do the same or DOCX layout
+    // falls back to the crude no-DWrite estimates and disagrees with rendering.
+    wui::DWriteTextService textService;
+    wui::TextSystem::Set(&textService);
+    wchar_t tmp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmp);
+    const std::wstring dir = std::wstring(tmp) + L"pentpdf_printtest";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring log;
+    auto note = [&](const std::wstring& line) { log += line + L"\r\n"; };
+
+    std::wstring pdfPrinter;
+    for (const auto& printer : pent::printing::ListPrinters()) {
+        note(L"printer: " + printer.name + (printer.isDefault ? L" (default)" : L"") +
+             L" duplex=" + std::to_wstring(pent::printing::PrinterSupportsDuplex(printer.name)));
+        if (_wcsicmp(printer.name.c_str(), L"Microsoft Print to PDF") == 0)
+            pdfPrinter = printer.name;
+    }
+    if (pdfPrinter.empty()) {
+        note(L"FAIL: Microsoft Print to PDF not installed");
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, (dir + L"\\printtest.log").c_str(), L"w, ccs=UTF-8") == 0 && file) {
+            std::fwprintf(file, L"%ls", log.c_str());
+            std::fclose(file);
+        }
+        return 2;
+    }
+
+    auto fileSize = [](const std::wstring& path) -> long long {
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return -1;
+        return (static_cast<long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+    };
+
+    // 1) PDF fixture, single page.
+    {
+        std::wstring error;
+        auto pdf = std::make_shared<pent::PdfDocument>();
+        const std::wstring src = FindFixture(L"sample.pdf");
+        const std::wstring out = dir + L"\\pdf_sample.pdf";
+        DeleteFileW(out.c_str());
+        pent::printing::JobOptions options;
+        options.printer = pdfPrinter;
+        options.documentName = L"sample.pdf";
+        options.outputPath = out;
+        pent::PrintJobState state;
+        bool ok = pdf->Open(src, error);
+        if (ok) ok = pent::ExecutePrintJob(pdf, options, {1}, state, error);
+        const long long bytes = fileSize(out);
+        int pages = 0;
+        if (ok) {
+            auto check = std::make_shared<pent::PdfDocument>();
+            std::wstring checkError;
+            if (check->Open(out, checkError)) {
+                pages = check->PageCount();
+                const auto page = check->RenderPage(1, 1.0f, 1.5f);
+                if (page) WriteBmpFile(dir + L"\\pdf_sample_page1.bmp", page->bitmap);
+            }
+        }
+        note(L"pdf sample: ok=" + std::to_wstring(ok) + L" bytes=" +
+             std::to_wstring(bytes) + L" pages=" + std::to_wstring(pages) +
+             L" error=" + error);
+    }
+
+    // 2) Multi-page PDF with a subset range.
+    {
+        std::wstring error;
+        auto pdf = std::make_shared<pent::PdfDocument>();
+        const std::wstring src = FindFixture(L"multi.pdf");
+        const std::wstring out = dir + L"\\pdf_multi_subset.pdf";
+        DeleteFileW(out.c_str());
+        bool ok = pdf->Open(src, error);
+        const int sourcePages = ok ? pdf->PageCount() : 0;
+        pent::printing::JobOptions options;
+        options.printer = pdfPrinter;
+        options.documentName = L"multi.pdf";
+        options.outputPath = out;
+        pent::PrintJobState state;
+        std::vector<int> pages;
+        if (ok) {
+            std::vector<int> parsed;
+            if (pent::printing::ParsePageRange(L"2-3", sourcePages, parsed, error))
+                pages = parsed;
+            else
+                ok = false;
+        }
+        if (ok) ok = pent::ExecutePrintJob(pdf, options, pages, state, error);
+        int outPages = 0;
+        if (ok) {
+            auto check = std::make_shared<pent::PdfDocument>();
+            std::wstring checkError;
+            if (check->Open(out, checkError)) outPages = check->PageCount();
+        }
+        note(L"pdf multi: sourcePages=" + std::to_wstring(sourcePages) + L" selected=" +
+             std::to_wstring(pages.size()) + L" ok=" + std::to_wstring(ok) +
+             L" outPages=" + std::to_wstring(outPages) + L" error=" + error);
+    }
+
+    // 3) DOCX laid out at paper size, rendered offscreen through Direct2D.
+    {
+        std::wstring error;
+        auto docx = std::make_shared<pent::DocxDocument>();
+        const std::wstring src = FindFixture(L"sample.docx");
+        const std::wstring out = dir + L"\\docx_sample.pdf";
+        DeleteFileW(out.c_str());
+        bool ok = docx->Open(src, error);
+        int sourcePages = 0;
+        if (ok) {
+            docx->LayoutForPrint();
+            sourcePages = docx->PageCount();
+        }
+        pent::printing::JobOptions options;
+        options.printer = pdfPrinter;
+        options.documentName = L"sample.docx";
+        options.outputPath = out;
+        pent::PrintJobState state;
+        std::vector<int> pages;
+        const int wanted = std::min(2, sourcePages);
+        for (int i = 1; i <= wanted; ++i) pages.push_back(i);
+        if (ok && !pages.empty()) ok = pent::ExecutePrintJob(docx, options, pages, state, error);
+        int outPages = 0;
+        const long long bytes = fileSize(out);
+        if (ok) {
+            auto check = std::make_shared<pent::PdfDocument>();
+            std::wstring checkError;
+            if (check->Open(out, checkError)) {
+                outPages = check->PageCount();
+                const auto page = check->RenderPage(1, 1.0f, 1.5f);
+                if (page) WriteBmpFile(dir + L"\\docx_sample_page1.bmp", page->bitmap);
+            }
+        }
+        note(L"docx sample: sourcePages=" + std::to_wstring(sourcePages) + L" selected=" +
+             std::to_wstring(pages.size()) + L" ok=" + std::to_wstring(ok) +
+             L" outPages=" + std::to_wstring(outPages) + L" bytes=" + std::to_wstring(bytes) +
+             L" error=" + error);
+    }
+
+    // 4) Landscape PDF on portrait paper: checks automatic 90-degree rotation.
+    {
+        const std::wstring src = dir + L"\\landscape.pdf";
+        const std::string pdfBytes = MakeLandscapePdf();
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, src.c_str(), L"wb") == 0 && file) {
+            std::fwrite(pdfBytes.data(), 1, pdfBytes.size(), file);
+            std::fclose(file);
+        }
+        std::wstring error;
+        auto pdf = std::make_shared<pent::PdfDocument>();
+        const std::wstring out = dir + L"\\pdf_landscape.pdf";
+        DeleteFileW(out.c_str());
+        bool ok = pdf->Open(src, error);
+        const wui::Size sourceSize = ok ? pdf->PageSize(1, 1.0f) : wui::Size{};
+        pent::printing::JobOptions options;
+        options.printer = pdfPrinter;
+        options.documentName = L"landscape.pdf";
+        options.outputPath = out;
+        pent::PrintJobState state;
+        if (ok) ok = pent::ExecutePrintJob(pdf, options, {1}, state, error);
+        std::wstring outSize;
+        if (ok) {
+            auto check = std::make_shared<pent::PdfDocument>();
+            std::wstring checkError;
+            if (check->Open(out, checkError)) {
+                const wui::Size sz = check->PageSize(1, 1.0f);
+                outSize = std::to_wstring(static_cast<int>(sz.w)) + L"x" +
+                          std::to_wstring(static_cast<int>(sz.h));
+                const auto page = check->RenderPage(1, 1.0f, 1.5f);
+                if (page) WriteBmpFile(dir + L"\\pdf_landscape_page1.bmp", page->bitmap);
+            }
+        }
+        note(L"pdf landscape: ok=" + std::to_wstring(ok) + L" sourceSize=" +
+             std::to_wstring(static_cast<int>(sourceSize.w)) + L"x" +
+             std::to_wstring(static_cast<int>(sourceSize.h)) + L" outSize=" + outSize +
+             L" error=" + error);
+    }
+
+    note(L"log=" + dir + L"\\printtest.log");
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, (dir + L"\\printtest.log").c_str(), L"w, ccs=UTF-8") == 0 && file) {
+        std::fwprintf(file, L"%ls", log.c_str());
+        std::fclose(file);
+    }
+    return 0;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     pent::RegisterReaderTypes(); // must precede RunSample: it compiles the markup
     pent::InitPdfium();
+    if (HasSwitch(L"--printtest")) return RunPrintTest();
 
     // Redirect the settings store before the VM reads it: the selftest must not
     // pollute the user's real reading history in %USERPROFILE%\.pentpdf.
@@ -295,6 +544,41 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                     L", spans=" + std::to_wstring(page ? page->spans.size() : 0) +
                                     L", pixels=" + std::to_wstring(page ? page->bitmap.pixels.size() : 0) +
                                     L", text='" + text + L"'";
+
+                    // Printing: page-range parsing and the print dialog state.
+                    std::vector<int> rangePages;
+                    std::wstring rangeError;
+                    const bool rangeParsed =
+                        pent::printing::ParsePageRange(L"1-3,3,5", 5, rangePages, rangeError) &&
+                        rangePages == std::vector<int>({1, 2, 3, 5}) &&
+                        pent::printing::FormatPageRanges(rangePages) == L"1-3,5" &&
+                        !pent::printing::ParsePageRange(L"0", 5, rangePages, rangeError) &&
+                        !pent::printing::ParsePageRange(L"4-2", 5, rangePages, rangeError) &&
+                        !pent::printing::ParsePageRange(L"1-9", 5, rangePages, rangeError);
+                    g_vm->OpenPrint();
+                    bool printDialog = g_vm->PrintOpen.Get() && g_vm->PrintRangeAll.Get() &&
+                                       g_vm->PrintRangeValid.Get();
+                    if (printDialog) {
+                        g_vm->PrintRangeCustom.Set(true);
+                        g_vm->PrintRangeText.Set(L"1");
+                        printDialog = g_vm->PrintRangeCustom.Get() && !g_vm->PrintRangeAll.Get() &&
+                                      g_vm->PrintRangeValid.Get() &&
+                                      g_vm->PrintRangeHint.Get().find(L"将打印 1 页") !=
+                                          std::wstring::npos;
+                        g_vm->PrintRangeText.Set(L"2-9");
+                        printDialog = printDialog && !g_vm->PrintRangeValid.Get() &&
+                                      !g_vm->PrintRangeError.Get().empty();
+                        g_vm->PrintRangeCurrent.Set(true);
+                        printDialog = printDialog && g_vm->PrintRangeCurrent.Get() &&
+                                      !g_vm->PrintRangeCustom.Get() &&
+                                      g_vm->PrintRangeValid.Get() &&
+                                      g_vm->PrintRangeHint.Get().find(L"将打印 1 页") !=
+                                          std::wstring::npos;
+                        g_vm->ClosePrint();
+                        printDialog = printDialog && !g_vm->PrintOpen.Get();
+                    }
+                    g_fixtureNote += L", printRange=" + std::to_wstring(rangeParsed) +
+                                     L", printDialog=" + std::to_wstring(printDialog);
 
                     // Full-text search: find a known word in the fixture and step
                     // to the first hit (also exercises search -> page jump).
@@ -556,6 +840,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                                             std::to_wstring(node->target) + L"]";
                                     }
                                 }
+                                // Print dialog for DOCX prepares a private paper-sized
+                                // instance and reports its page count in the hint.
+                                docxVm.OpenPrint();
+                                bool docxPrintDialog = docxVm.PrintOpen.Get() &&
+                                                       docxVm.PrintRangeAll.Get() &&
+                                                       docxVm.PrintRangeValid.Get() &&
+                                                       docxVm.PrintRangeHint.Get().find(L"共 ") !=
+                                                           std::wstring::npos;
+                                if (docxPrintDialog) {
+                                    docxVm.PrintRangeCustom.Set(true);
+                                    docxVm.PrintRangeText.Set(L"1");
+                                    docxPrintDialog =
+                                        docxVm.PrintRangeValid.Get() &&
+                                        docxVm.PrintRangeHint.Get().find(L"将打印 1 页") !=
+                                            std::wstring::npos;
+                                }
+                                if (docxVm.PrintOpen.Get()) docxVm.ClosePrint();
+                                g_fixtureNote += L", docxPrint=" +
+                                                 std::to_wstring(docxPrintDialog);
+
                                 // A second, richer fixture (headers, fields, long table)
                                 // must also open without a parser error.
                                 const std::wstring docx2 = FindFixture(L"sample2.docx");
@@ -1525,6 +1829,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         if (g_vm && g_vm->PumpSearch()) changed = true;
         if (g_vm && g_vm->PumpBackground()) changed = true;
         if (g_vm && g_vm->PollAboutUpdate()) changed = true;
+        if (g_vm && g_vm->PollPrint()) changed = true;
         return changed;
     };
     options.onRootCreated = [](wui::Widget* root) {
@@ -1622,6 +1927,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     };
     options.accelerators = {
         {L"Ctrl+O", g_vm->OpenCommand.Get()},
+        {L"Ctrl+P", g_vm->PrintCommand.Get()},
         {L"Ctrl+S", g_vm->SaveAnnotationsCommand.Get()},
         {L"Ctrl+W", g_vm->CloseCommand.Get()},
         {L"Ctrl+C", g_vm->CopyCommand.Get()},

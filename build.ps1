@@ -342,7 +342,7 @@ if (-not (Test-Path -LiteralPath $ZLib)) { $ZLib = 'zlib.lib' }
 $Libs = @(
     $PdfLib, $ZLib, 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'ole32.lib',
     'shell32.lib', 'comctl32.lib', 'user32.lib', 'gdi32.lib',
-    'version.lib', 'advapi32.lib', 'uuid.lib', 'winhttp.lib'
+    'version.lib', 'advapi32.lib', 'uuid.lib', 'winhttp.lib', 'winspool.lib'
 )
 Invoke-Tool 'link' (@('/nologo', '/SUBSYSTEM:WINDOWS', '/MACHINE:X64',
                       '/MANIFEST:EMBED', "/MANIFESTINPUT:$Manifest", "/OUT:$Exe") +

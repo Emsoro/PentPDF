@@ -259,6 +259,19 @@ std::shared_ptr<Page> PdfDocument::RenderPageLocked(int page, float scale, float
     return result;
 }
 
+bool PdfDocument::PrintPageToDC(int page, HDC dc, int x, int y, int width, int height,
+                                int rotate) {
+    if (!doc_ || !dc || page < 1) return false;
+    std::lock_guard<std::mutex> lock(renderMutex_);
+    if (!doc_ || page > PageCount()) return false;
+    FPDF_PAGE p = FPDF_LoadPage(doc_, page - 1);
+    if (!p) return false;
+    const FPDF_BOOL ok = FPDF_RenderPage(dc, p, x, y, width, height, rotate,
+                                         FPDF_ANNOT | FPDF_PRINTING);
+    FPDF_ClosePage(p);
+    return ok != 0;
+}
+
 // Lock held. Queue the neighbouring pages so the worker fills them while the
 // user keeps scrolling; stale-scale jobs are dropped when they pop.
 void PdfDocument::EnqueuePrefetchLocked(int page, float scale, float deviceScale) {

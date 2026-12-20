@@ -33,6 +33,12 @@ public:
     std::wstring TextForRange(int page, int start, int end) override;
     std::vector<SearchHit> SearchAll(const std::wstring& needle) override;
 
+    // Prints one 1-based page into a printer device context, fitted into the
+    // given device-pixel rectangle. `rotate` is 0 or 1 (90 degrees clockwise).
+    // Serialized with the screen renderer because PDFium forbids concurrent use
+    // of one document.
+    bool PrintPageToDC(int page, HDC dc, int x, int y, int width, int height, int rotate);
+
 private:
     // Everything below touches `doc_` and the page cache; pdfium does not allow
     // concurrent use of one document, so every entry point takes renderMutex_,

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cwctype>
 #include <iterator>
 #include <thread>
@@ -25,7 +26,7 @@ constexpr int kToolPan = 1;
 constexpr int kToolHighlight = 2;
 constexpr int kToolNote = 3;
 constexpr int kToolInk = 4;
-constexpr wchar_t kAppVersion[] = L"1.5.0";
+constexpr wchar_t kAppVersion[] = L"1.6.0";
 
 // Palettes shared by the second toolbar row. Highlights are drawn translucent,
 // notes/ink at full opacity; the exact ARGB is stored in the sidecar.
@@ -64,6 +65,13 @@ ReaderVm::ReaderVm()
     REG(CloseRequested); REG(ClosePromptMessage); REG(ClosePromptOpen);
     REG(ClosePromptResult);
     REG(AboutOpen); REG(AboutVersionText); REG(AboutStatusText); REG(AboutUpdateVisible);
+    REG(CanPrint); REG(PrintOpen); REG(PrintPrinterItems); REG(PrintPrinterIndex);
+    REG(PrintRangeCurrentLabel);
+    REG(PrintRangeAll); REG(PrintRangeCurrent); REG(PrintRangeCustom);
+    REG(PrintRangeText); REG(PrintRangeHint); REG(PrintRangeValid); REG(PrintRangeError);
+    REG(PrintDuplexSupported); REG(PrintDuplexSingle); REG(PrintDuplexLong); REG(PrintDuplexShort);
+    REG(PrintDuplexHint); REG(PrintBusy); REG(PrintProgress); REG(PrintStatusText);
+    REG(PrintCanStart);
     REG(ActivePath); REG(DocumentTitle); REG(StatusText); REG(StatusLabel);
     REG(PageText); REG(PageNumberText); REG(PageTotalText); REG(ZoomText); REG(AnnotationCountText); REG(ModeHint);
     REG(AnnotationTabText); REG(ToolStatusText);
@@ -95,6 +103,7 @@ ReaderVm::ReaderVm()
     REG(DeleteAnnotationCommand); REG(ClearAllAnnotationsCommand); REG(ThemeCommand);
     REG(AboutCommand); REG(AboutCloseCommand); REG(AboutDownloadCommand);
     REG(AboutWebsiteCommand);
+    REG(PrintCommand); REG(PrintStartCommand); REG(PrintCancelCommand);
     REG(MinimizeCommand); REG(MaximizeCommand); REG(CloseWindowCommand);
     REG(SelectToolCommand); REG(PanToolCommand); REG(HighlightToolCommand); REG(NoteToolCommand); REG(InkToolCommand);
     REG(SelectTocCommand); REG(SelectAnnotationsCommand);
@@ -129,6 +138,9 @@ ReaderVm::ReaderVm()
     BindCommand("AboutClose", AboutCloseCommand, [this] { CloseAbout(); });
     BindCommand("AboutDownload", AboutDownloadCommand, [this] { DownloadUpdate(); });
     BindCommand("AboutWebsite", AboutWebsiteCommand, [this] { OpenWebsite(); });
+    BindCommand("Print", PrintCommand, [this] { OpenPrint(); });
+    BindCommand("PrintStart", PrintStartCommand, [this] { StartPrint(); });
+    BindCommand("PrintCancel", PrintCancelCommand, [this] { CancelPrint(); });
     BindCommand("MinimizeWindow", MinimizeCommand, [] {
         if (HWND hwnd = GetActiveWindow()) ShowWindow(hwnd, SW_MINIMIZE);
     });
@@ -156,6 +168,70 @@ ReaderVm::ReaderVm()
     Watch(CloseRequested, [this](const wui::Value& v) { OnCloseRequested(v); });
     Watch(ClosePromptResult, [this](const wui::Value& v) { OnCloseResult(v); });
     Watch(NoteDialogResult, [this](const wui::Value& v) { OnNoteResult(v); });
+    Watch(PrintRangeAll, [this](const wui::Value& v) {
+        if (printSync_ || !v.flag) return;
+        printSync_ = true;
+        PrintRangeCurrent.Set(false);
+        PrintRangeCustom.Set(false);
+        printSync_ = false;
+        UpdatePrintRange();
+    });
+    Watch(PrintRangeCurrent, [this](const wui::Value& v) {
+        if (printSync_ || !v.flag) return;
+        printSync_ = true;
+        PrintRangeAll.Set(false);
+        PrintRangeCustom.Set(false);
+        printSync_ = false;
+        UpdatePrintRange();
+    });
+    Watch(PrintRangeCustom, [this](const wui::Value& v) {
+        if (printSync_ || !v.flag) return;
+        printSync_ = true;
+        PrintRangeAll.Set(false);
+        PrintRangeCurrent.Set(false);
+        if (PrintRangeText.Get().empty() && printPageCount_ > 0) {
+            const int current = std::clamp(PageIndex.Get(), 1, printPageCount_);
+            PrintRangeText.Set(std::to_wstring(current));
+        }
+        printSync_ = false;
+        UpdatePrintRange();
+    });
+    Watch(PrintRangeText, [this](const wui::Value&) {
+        if (printSync_ || !PrintOpen.Get()) return;
+        if (!PrintRangeCustom.Get()) {
+            printSync_ = true;
+            PrintRangeCustom.Set(true);
+            PrintRangeAll.Set(false);
+            PrintRangeCurrent.Set(false);
+            printSync_ = false;
+        }
+        UpdatePrintRange();
+    });
+    Watch(PrintPrinterIndex, [this](const wui::Value&) {
+        if (printSync_ || !PrintOpen.Get()) return;
+        UpdatePrinterState();
+    });
+    Watch(PrintDuplexSingle, [this](const wui::Value& v) {
+        if (printSync_ || !v.flag) return;
+        printSync_ = true;
+        PrintDuplexLong.Set(false);
+        PrintDuplexShort.Set(false);
+        printSync_ = false;
+    });
+    Watch(PrintDuplexLong, [this](const wui::Value& v) {
+        if (printSync_ || !v.flag) return;
+        printSync_ = true;
+        PrintDuplexSingle.Set(false);
+        PrintDuplexShort.Set(false);
+        printSync_ = false;
+    });
+    Watch(PrintDuplexShort, [this](const wui::Value& v) {
+        if (printSync_ || !v.flag) return;
+        printSync_ = true;
+        PrintDuplexSingle.Set(false);
+        PrintDuplexLong.Set(false);
+        printSync_ = false;
+    });
     Watch(AnnotationIndex, [this](const wui::Value& v) { OnAnnotationSelected(v); });
     Watch(PanActive, [this](const wui::Value& v) {
         if (busy_) return;
@@ -714,6 +790,9 @@ void ReaderVm::RefreshStatus() {
     TwoBg.Set(two ? navy : fill); TwoFg.Set(two ? white : text);
     ContinuousBg.Set(continuous ? navy : fill); ContinuousFg.Set(continuous ? white : text);
     auto book = CurrentBook();
+    const bool canPrint = book && book->doc &&
+                          (book->doc->Format() == L"pdf" || book->doc->Format() == L"docx");
+    CanPrint.Set(canPrint);
     if (!book || !book->doc) {
         StatusText.Set(L"PentPDF — open a PDF to begin");
         StatusLabel.Set(L"文档就绪");
@@ -1156,6 +1235,269 @@ void ReaderVm::DownloadUpdate() {
 void ReaderVm::OpenWebsite() {
     ::ShellExecuteW(nullptr, L"open", L"https://www.emsoro.cn", nullptr, nullptr,
                     SW_SHOWNORMAL);
+}
+
+// ---------------------------------------------------------------------------
+// Printing
+// ---------------------------------------------------------------------------
+void ReaderVm::OpenPrint() {
+    if (printState_) PollPrint(); // flush a job that finished since the last frame
+    if (printState_) return;      // still running
+    auto book = CurrentBook();
+    if (!book || !book->doc) return;
+    const std::wstring format = book->doc->Format();
+    if (format != L"pdf" && format != L"docx") {
+        StatusText.Set(L"仅支持打印 PDF 和 DOCX 文档");
+        return;
+    }
+
+    printSync_ = true;
+    printDoc_.reset();
+    printPages_.clear();
+    printPageCount_ = 0;
+    PrintProgress.Set(0.0);
+    PrintBusy.Set(false);
+    PrintStatusText.Set(L"");
+    PrintRangeText.Set(L"");
+    PrintRangeAll.Set(true);
+    PrintRangeCurrent.Set(false);
+    PrintRangeCustom.Set(false);
+    PrintDuplexSingle.Set(true);
+    PrintDuplexLong.Set(false);
+    PrintDuplexShort.Set(false);
+    PrintDuplexSupported.Set(false);
+    PrintDuplexHint.Set(L"");
+    PrintRangeError.Set(L"");
+    PrintRangeValid.Set(true);
+    PrintRangeHint.Set(L"");
+    PrintRangeCurrentLabel.Set(L"当前页（第 " + std::to_wstring(PageIndex.Get()) + L" 页）");
+
+    printers_ = printing::ListPrinters();
+    std::wstring items;
+    int defaultIndex = -1;
+    for (size_t i = 0; i < printers_.size(); ++i) {
+        if (!items.empty()) items += L";";
+        items += printers_[i].name;
+        if (printers_[i].isDefault) defaultIndex = static_cast<int>(i);
+    }
+    if (defaultIndex < 0 && !printers_.empty()) defaultIndex = 0;
+    PrintPrinterItems.Set(items);
+    PrintPrinterIndex.Set(defaultIndex);
+
+    if (defaultIndex >= 0) {
+        const std::wstring& printerName = printers_[static_cast<size_t>(defaultIndex)].name;
+        const bool supported = printing::PrinterSupportsDuplex(printerName);
+        PrintDuplexSupported.Set(supported);
+        int defaultDuplex = supported ? printing::PrinterDefaultDuplex(printerName) : 0;
+        PrintDuplexSingle.Set(defaultDuplex == 0);
+        PrintDuplexLong.Set(defaultDuplex == 1);
+        PrintDuplexShort.Set(defaultDuplex == 2);
+        PrintDuplexHint.Set(supported ? L"" : L"该打印机不支持自动双面打印，将按单面输出");
+    } else {
+        PrintDuplexHint.Set(L"");
+    }
+
+    // PDF prints the open document directly. DOCX gets a private instance laid
+    // out at its own paper size so printing neither depends on the window size
+    // nor disturbs the reading view's pagination; the worker then owns it alone.
+    std::wstring error;
+    if (format == L"pdf") {
+        printDoc_ = book->doc;
+    } else {
+        auto docx = std::make_shared<DocxDocument>();
+        if (!docx->Open(book->doc->Path(), error)) {
+            PrintStatusText.Set(L"无法准备打印：" + error);
+        } else {
+            docx->LayoutForPrint();
+            printDoc_ = docx;
+        }
+    }
+    printPageCount_ = printDoc_ ? printDoc_->PageCount() : 0;
+    if (printers_.empty() && PrintStatusText.Get().empty())
+        PrintStatusText.Set(L"未找到打印机，请先在系统中安装打印机");
+
+    printSync_ = false;
+    UpdatePrintRange();
+    PrintOpen.Set(true);
+}
+
+void ReaderVm::ClosePrint() {
+    if (printState_ && !printState_->done.load(std::memory_order_acquire))
+        printState_->cancel.store(true, std::memory_order_relaxed);
+    PrintOpen.Set(false);
+    PrintBusy.Set(false);
+    PrintProgress.Set(0.0);
+    PrintStatusText.Set(L"");
+    printState_.reset();
+    printDoc_.reset();
+    printers_.clear();
+    printPages_.clear();
+    printPageCount_ = 0;
+    PrintCanStart.Set(false);
+}
+
+void ReaderVm::UpdatePrinterState() {
+    const int index = PrintPrinterIndex.Get();
+    if (index < 0 || index >= static_cast<int>(printers_.size())) {
+        printSync_ = true;
+        PrintDuplexSupported.Set(false);
+        PrintDuplexSingle.Set(true);
+        PrintDuplexLong.Set(false);
+        PrintDuplexShort.Set(false);
+        PrintDuplexHint.Set(L"");
+        printSync_ = false;
+        UpdatePrintButtons();
+        return;
+    }
+    const std::wstring& name = printers_[static_cast<size_t>(index)].name;
+    const bool supported = printing::PrinterSupportsDuplex(name);
+    printSync_ = true;
+    PrintDuplexSupported.Set(supported);
+    if (!supported) {
+        PrintDuplexSingle.Set(true);
+        PrintDuplexLong.Set(false);
+        PrintDuplexShort.Set(false);
+        PrintDuplexHint.Set(L"该打印机不支持自动双面打印，将按单面输出");
+    } else {
+        if (!PrintDuplexSingle.Get() && !PrintDuplexLong.Get() && !PrintDuplexShort.Get())
+            PrintDuplexSingle.Set(true);
+        PrintDuplexHint.Set(L"");
+    }
+    printSync_ = false;
+    PrintStatusText.Set(L"");
+    UpdatePrintButtons();
+}
+
+void ReaderVm::UpdatePrintRange() {
+    printPages_.clear();
+    PrintRangeError.Set(L"");
+    PrintRangeValid.Set(true);
+    if (printPageCount_ <= 0) {
+        PrintRangeHint.Set(L"");
+        if (printDoc_) {
+            PrintRangeValid.Set(false);
+            PrintRangeError.Set(L"没有可打印的页面");
+        }
+        UpdatePrintButtons();
+        return;
+    }
+    const int current = std::clamp(PageIndex.Get(), 1, printPageCount_);
+    if (PrintRangeAll.Get()) {
+        printPages_.resize(static_cast<size_t>(printPageCount_));
+        for (int i = 0; i < printPageCount_; ++i) printPages_[static_cast<size_t>(i)] = i + 1;
+    } else if (PrintRangeCurrent.Get()) {
+        printPages_.push_back(current);
+    } else {
+        std::wstring error;
+        if (!printing::ParsePageRange(PrintRangeText.Get(), printPageCount_, printPages_,
+                                      error)) {
+            PrintRangeValid.Set(false);
+            PrintRangeError.Set(error);
+            PrintRangeHint.Set(L"共 " + std::to_wstring(printPageCount_) + L" 页");
+            UpdatePrintButtons();
+            return;
+        }
+    }
+    std::wstring hint = L"共 " + std::to_wstring(printPageCount_) + L" 页 · 将打印 " +
+                        std::to_wstring(printPages_.size()) + L" 页";
+    if (printPages_.size() <= 12)
+        hint += L"（" + printing::FormatPageRanges(printPages_) + L"）";
+    PrintRangeHint.Set(hint);
+    UpdatePrintButtons();
+}
+
+void ReaderVm::UpdatePrintButtons() {
+    const int index = PrintPrinterIndex.Get();
+    const bool hasPrinter = index >= 0 && index < static_cast<int>(printers_.size());
+    PrintCanStart.Set(!PrintBusy.Get() && hasPrinter && PrintRangeValid.Get() &&
+                      printDoc_ != nullptr && !printPages_.empty());
+}
+
+void ReaderVm::StartPrint() {
+    if (printState_ && !printState_->done.load(std::memory_order_acquire)) return;
+    if (!printDoc_) return;
+    UpdatePrintRange();
+    if (!PrintRangeValid.Get() || printPages_.empty()) return;
+    const int index = PrintPrinterIndex.Get();
+    if (index < 0 || index >= static_cast<int>(printers_.size())) {
+        PrintStatusText.Set(L"请选择打印机");
+        return;
+    }
+    printing::JobOptions options;
+    options.printer = printers_[static_cast<size_t>(index)].name;
+    if (PrintDuplexLong.Get()) options.duplex = 1;
+    else if (PrintDuplexShort.Get()) options.duplex = 2;
+    else options.duplex = 0;
+    options.documentName = DocumentTitle.Get().empty() ? L"PentPDF 文档" : DocumentTitle.Get();
+    printPrinterName_ = options.printer;
+    PrintBusy.Set(true);
+    PrintProgress.Set(0.0);
+    PrintStatusText.Set(L"正在打印 第 1 / " + std::to_wstring(printPages_.size()) + L" 页…");
+    printState_ = StartPrintJob(printDoc_, options, printPages_);
+    UpdatePrintButtons();
+}
+
+void ReaderVm::CancelPrint() {
+    if (printState_ && !printState_->done.load(std::memory_order_acquire)) {
+        printState_->cancel.store(true, std::memory_order_relaxed);
+        PrintStatusText.Set(L"正在取消打印…");
+        return;
+    }
+    ClosePrint();
+}
+
+bool ReaderVm::PollPrint() {
+    if (!printState_) return false;
+    if (!printState_->done.load(std::memory_order_acquire)) {
+        if (printState_->cancel.load(std::memory_order_relaxed)) {
+            if (PrintStatusText.Get() != L"正在取消打印…") {
+                PrintStatusText.Set(L"正在取消打印…");
+                return true;
+            }
+            return false;
+        }
+        const int total = std::max(1, printState_->total.load(std::memory_order_relaxed));
+        const int current = printState_->current.load(std::memory_order_relaxed);
+        const double progress = std::clamp(static_cast<double>(current) / total, 0.0, 1.0);
+        if (std::fabs(PrintProgress.Get() - progress) > 0.0001) {
+            PrintProgress.Set(progress);
+            PrintStatusText.Set(L"正在打印 第 " + std::to_wstring(std::min(current, total)) +
+                                L" / " + std::to_wstring(total) + L" 页…");
+            return true;
+        }
+        return false;
+    }
+    const bool ok = printState_->ok.load(std::memory_order_relaxed);
+    const std::wstring message = printState_->message;
+    const int printed = printState_->total.load(std::memory_order_relaxed);
+    printState_.reset();
+    PrintBusy.Set(false);
+    if (ok) {
+        const std::wstring printer = printPrinterName_;
+        PrintOpen.Set(false);
+        PrintProgress.Set(1.0);
+        PrintStatusText.Set(L"");
+        StatusText.Set(L"已发送到打印机：" + printer + L"（" + std::to_wstring(printed) + L" 页）");
+        printDoc_.reset();
+        printers_.clear();
+        printPages_.clear();
+        printPageCount_ = 0;
+        PrintCanStart.Set(false);
+    } else if (message == L"已取消打印") {
+        PrintOpen.Set(false);
+        PrintProgress.Set(0.0);
+        PrintStatusText.Set(L"");
+        StatusText.Set(L"已取消打印");
+        printDoc_.reset();
+        printers_.clear();
+        printPages_.clear();
+        printPageCount_ = 0;
+        PrintCanStart.Set(false);
+    } else {
+        PrintStatusText.Set(message.empty() ? L"打印失败" : message);
+        UpdatePrintButtons();
+    }
+    return true;
 }
 
 void ReaderVm::CopySelection() {
