@@ -61,7 +61,7 @@ bool SettingsStore::Load() {
         auto root = nlohmann::json::parse(bytes);
         viewMode = std::clamp(root.value("viewMode", 2), 0, 2);
         isDark = root.value("isDark", false);
-        tocVisible = root.value("tocVisible", true);
+        tocVisible = root.value("tocVisible", false);
         sideTabIndex = std::clamp(root.value("sideTabIndex", 0), 0, 1);
         sessionTabIndex = std::max(0, root.value("sessionTabIndex", 0));
         recents.clear();

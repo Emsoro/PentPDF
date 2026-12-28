@@ -26,10 +26,10 @@
 #define WUI_VERSION_MAJOR 1
 #endif
 #ifndef WUI_VERSION_MINOR
-#define WUI_VERSION_MINOR 5
+#define WUI_VERSION_MINOR 6
 #endif
 #ifndef WUI_VERSION_PATCH
-#define WUI_VERSION_PATCH 0
+#define WUI_VERSION_PATCH 1
 #endif
 #ifndef WUI_VERSION_BUILD
 #define WUI_VERSION_BUILD 0

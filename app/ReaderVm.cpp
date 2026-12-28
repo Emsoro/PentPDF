@@ -26,7 +26,7 @@ constexpr int kToolPan = 1;
 constexpr int kToolHighlight = 2;
 constexpr int kToolNote = 3;
 constexpr int kToolInk = 4;
-constexpr wchar_t kAppVersion[] = L"1.6.0";
+constexpr wchar_t kAppVersion[] = L"1.6.1";
 
 // Palettes shared by the second toolbar row. Highlights are drawn translucent,
 // notes/ink at full opacity; the exact ARGB is stored in the sidecar.
@@ -295,6 +295,7 @@ ReaderVm::ReaderVm()
     Watch(TabSelectedIndex, [this](const wui::Value& v) { OnTabSelectedIndex(v); });
     Watch(TocVisible, [this](const wui::Value& v) {
         settings_.tocVisible = v.flag;
+        ColumnSpecs.Set(v.flag ? L"268,1*" : L"0,1*");
         settings_.Save();
     });
     Watch(SideTabIndex, [this](const wui::Value& v) {
@@ -748,6 +749,9 @@ bool ReaderVm::LoadPath(const std::wstring& path, std::wstring& error) {
     documents_->Add(tab);
 
     ActivateTab(static_cast<int>(states_.size()) - 1);
+    // Newly opened documents start with the outline sidebar collapsed; only a
+    // session restore keeps the sidebar state the user left behind.
+    if (!restoringSession_) TocVisible.Set(false);
     // Record the document in recents right away, and in the session only when
     // this is a real open rather than a restore in progress.
     settings_.TouchRecent(path, resumePage, resumeZoom, state->viewMode);
@@ -1132,9 +1136,7 @@ void ReaderVm::NextPage() {
 }
 
 void ReaderVm::ToggleToc() {
-    const bool visible = !TocVisible.Get();
-    TocVisible.Set(visible);
-    ColumnSpecs.Set(visible ? L"268,1*" : L"0,1*");
+    TocVisible.Set(!TocVisible.Get());
 }
 
 void ReaderVm::ExpandAll() {

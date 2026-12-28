@@ -110,11 +110,11 @@ public:
     wui::ObservableProperty<wui::RefPtr> Outline{"Outline"};
     wui::ObservableProperty<wui::RefPtr> Annotations{"Annotations"};
     wui::ObservableProperty<wui::RefPtr> TocSelected{"TocSelected"};
-    wui::ObservableProperty<bool> TocVisible{"TocVisible", true};
+    wui::ObservableProperty<bool> TocVisible{"TocVisible", false};
     wui::ObservableProperty<wui::RefPtr> SideTabs{"SideTabs"};
     wui::ObservableProperty<int> SideTabIndex{"SideTabIndex", 0};
     wui::ObservableProperty<int> OutlineRevision{"OutlineRevision", 0};
-    wui::ObservableProperty<std::wstring> ColumnSpecs{"ColumnSpecs", L"268,1*"};
+    wui::ObservableProperty<std::wstring> ColumnSpecs{"ColumnSpecs", L"0,1*"};
     wui::ObservableProperty<wui::RefPtr> Documents{"Documents"};
     wui::ObservableProperty<int> TabSelectedIndex{"TabSelectedIndex", -1};
     wui::ObservableProperty<bool> TocTabActive{"TocTabActive", true};
@@ -149,7 +149,7 @@ public:
     wui::ObservableProperty<int> ClosePromptResult{"ClosePromptResult", -1};
 
     wui::ObservableProperty<bool> AboutOpen{"AboutOpen", false};
-    wui::ObservableProperty<std::wstring> AboutVersionText{"AboutVersionText", L"版本 1.6.0"};
+    wui::ObservableProperty<std::wstring> AboutVersionText{"AboutVersionText", L"版本 1.6.1"};
     wui::ObservableProperty<std::wstring> AboutStatusText{"AboutStatusText", L"正在检查更新…"};
     wui::ObservableProperty<bool> AboutUpdateVisible{"AboutUpdateVisible", false};
 

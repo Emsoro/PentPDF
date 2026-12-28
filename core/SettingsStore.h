@@ -29,7 +29,7 @@ public:
 
     int viewMode = 2; // continuous scrolling is the default for new documents
     bool isDark = false;
-    bool tocVisible = true;   // left panel expanded across restarts
+    bool tocVisible = false;  // left panel starts collapsed for new documents
     int sideTabIndex = 0;     // last selected side pane: 0 = outline, 1 = annotations
     std::vector<RecentEntry> recents; // newest first, capped at kMaxRecents
     // Documents still open when the app last exited. Unlike recents, closing a
